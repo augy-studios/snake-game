@@ -110,6 +110,9 @@ export function drawBoard(ctx, size, view, palette, { dpr = 1, pulse = 0, hints 
   const cell = size / grid;
   ctx.clearRect(0, 0, size, size);
   ctx.drawImage(boardBackdrop(size, grid, palette, dpr), 0, 0, size, size);
+  // Fruits go down before the rounded-corner clip: a fruit in a corner
+  // cell sits mostly outside that curve, and clipped it all but vanished.
+  for (const f of view.fruits) drawFruit(ctx, f, cell, palette, view, pulse);
   ctx.save();
   roundRect(ctx, 0, 0, size, size, Math.min(14, cell * 1.5));
   ctx.clip();
@@ -124,7 +127,6 @@ export function drawBoard(ctx, size, view, palette, { dpr = 1, pulse = 0, hints 
     }
   }
 
-  for (const f of view.fruits) drawFruit(ctx, f, cell, palette, view, pulse);
   view.snakes.forEach((s, i) => drawSnake(ctx, s, i, cell, palette.snakes[i % 4], palette, view.snakes.length > 1, view, motion?.[i]));
 
   if (highlight) {
@@ -144,17 +146,31 @@ export function animating(view) {
   return view.fruits.some((f) => f.extra);
 }
 
+// On a small screen a cell is only a few pixels, so a fruit is drawn as if
+// its cell were at least this big, spilling a little into its neighbours,
+// and ringed in the page colour so it stands out from the checks, the rim
+// and a snake passing by.
+const MIN_FRUIT_CELL = 11;
+
 function drawFruit(ctx, f, cell, palette, view, pulse) {
-  const cx = (f.x + 0.5) * cell;
-  const cy = (f.y + 0.5) * cell;
-  const r = cell * (f.extra ? 0.36 + 0.05 * Math.sin(pulse * 6) : 0.4);
+  const u = Math.max(cell, MIN_FRUIT_CELL);
+  // Drawn bigger than its cell, a fruit on the edge is nudged in so the
+  // board's edge never cuts it.
+  const size = view.grid * cell;
+  const keep = (v) => Math.min(Math.max(v, u / 2), size - u / 2);
+  const cx = keep((f.x + 0.5) * cell);
+  const cy = keep((f.y + 0.5) * cell);
+  const r = u * (f.extra ? 0.36 + 0.05 * Math.sin(pulse * 6) : 0.4);
   ctx.beginPath();
-  ctx.arc(cx, cy + cell * 0.04, r, 0, Math.PI * 2);
+  ctx.arc(cx, cy + u * 0.04, r, 0, Math.PI * 2);
   ctx.fillStyle = rgba(f.extra ? palette.extra : palette.fruit);
+  ctx.lineWidth = Math.max(1.5, u * 0.12);
+  ctx.strokeStyle = rgba(palette.page, 0.9);
+  ctx.stroke();
   ctx.fill();
   if (!f.extra) {
     ctx.beginPath();
-    ctx.ellipse(cx + cell * 0.12, cy - r * 0.95, cell * 0.14, cell * 0.07, -0.6, 0, Math.PI * 2);
+    ctx.ellipse(cx + u * 0.12, cy - r * 0.95, u * 0.14, u * 0.07, -0.6, 0, Math.PI * 2);
     ctx.fillStyle = rgba(palette.fruitLeaf);
     ctx.fill();
   }
@@ -162,8 +178,8 @@ function drawFruit(ctx, f, cell, palette, view, pulse) {
   if (f.limitMs) {
     const left = Math.max(0, 1 - (view.timeMs - f.bornMs) / f.limitMs);
     ctx.beginPath();
-    ctx.arc(cx, cy, cell * 0.62, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
-    ctx.lineWidth = Math.max(1.5, cell * 0.1);
+    ctx.arc(cx, cy, u * 0.62, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
+    ctx.lineWidth = Math.max(1.5, u * 0.1);
     ctx.strokeStyle = rgba(left < 0.3 ? palette.fruit : palette.ink, 0.6);
     ctx.stroke();
   }

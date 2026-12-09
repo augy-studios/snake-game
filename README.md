@@ -3,14 +3,14 @@
 Three editions, picked on the pre-game screen:
 
 - **Classic:** Snake with edges that wrap around. Grow long, climb the
-  levels, add your game to the leaderboard, and play with friends on the
-  same network.
+  levels, add your game to the leaderboard, and play with friends,
+  best on the same wifi.
 - **Slither:** a big round world of glowing dots and computer snakes, after
   slither.io. Steer by pointer or finger, boost to cut others off, and anyone
-  on the same network can drop in with the join code at any time.
+  with the join code can drop in at any time, best on the same wifi.
 - **Snakes & Ladders:** the board game. Roll the die and race to 100, up
   ladders and down snakes. Solo is against the computer; with two to four
-  players, people on the same network join with a code and computers take
+  players, people join with a code, best on the same wifi, and computers take
   any seats left empty. The board is drawn in the theme's colours.
 
 All three play offline, with a keyboard or by touch on a phone.
@@ -45,7 +45,8 @@ The specs at the root are what this is built to:
 | `uwuapps-theme.md`, `uwuapps-retrofit-time-mode.md` | The uwuapps theme system, with time-based mode |
 | `update-bar-spec.md` | The update prompt bar |
 | `edge-tray-spec.md` | The menu tray on the right edge |
-| `STUN-p2p-spec.md` | Party games' peer to peer pairing, STUN only |
+| `STUN-p2p-spec.md` | Party games' peer to peer pairing (the direct STUN path) |
+| `docs/CFTURN-p2p-spec.md` | Cloudflare TURN relay fallback for party pairing |
 
 ## First setup
 

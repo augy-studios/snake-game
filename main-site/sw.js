@@ -33,9 +33,11 @@
 //    answer, not a stale one, and a cached run would be somebody else's.
 //
 // 5. PeerJS, for party games, comes from cdnjs and is never cached:
-//    pairing needs the network anyway (STUN-p2p-spec.md).
+//    pairing needs the network anyway (STUN-p2p-spec.md). The relay
+//    credentials from POST /api/turn are under rule 4 twice over: a POST,
+//    and /api/ (docs/CFTURN-p2p-spec.md).
 
-const VERSION = "uwusnek-v15";
+const VERSION = "uwusnek-v16";
 
 const SHELL = `uwusnek-shell-${VERSION}`;
 

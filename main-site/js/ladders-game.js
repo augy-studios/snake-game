@@ -4,8 +4,8 @@
 // pause; and the winner. The rules are js/ladders-rules.js.
 //
 // Solo is you against the computer. Two to four players opens a game for
-// people on the same network: this device hosts it under a join code
-// (STUN only, js/p2p.js), the others join with the code, the link or the
+// others, best on the same wifi: this device hosts it under a join code
+// (js/p2p.js: STUN first, then a TURN relay), the others join with the code, the link or the
 // QR code, and whatever seats are still empty when the host starts go to
 // computers, named from wordlist.json.
 //
@@ -22,7 +22,7 @@
 // whenever this edition is picked there, so the board is the first thing
 // seen, and in the theme's colours.
 
-import { Guest, Host, PROTOCOL_VERSION, generateCode } from "./p2p.js";
+import { Guest, Host, PROTOCOL_VERSION, forgetRelay, generateCode, rejoinOptions } from "./p2p.js";
 import { qrToSvg } from "./qr.js";
 import { LAST, MAX_PLAYERS, RULES_VERSION, newGame, playTurn, restoreGame, rollDie, snapshotGame, standings } from "./ladders-rules.js";
 import { drawLaddersBoard, forgetBoard, readBoardTheme, snakePoint, spotOf } from "./ladders-render.js";
@@ -116,7 +116,7 @@ function pickNames(count, taken = []) {
 
 /* ---- Who plays, and by which rules ----
    Solo, against one to three computers, or two to four players with
-   people from the same network. Kept from game to game in this browser. */
+   people joining with a code. Kept from game to game in this browser. */
 
 function cleanSetup(raw = {}) {
   const int = (v, lo, hi, fallback) => (Number.isInteger(v) && v >= lo && v <= hi ? v : fallback);
@@ -209,7 +209,7 @@ export function initLadders({ showStart }) {
     $("lPlayersNote").textContent =
       s.players === 1
         ? `You against ${s.computers === 1 ? "the computer" : `${s.computers} computers`}.`
-        : "You host, and people on the same network join with the game's code. Seats still empty when you start go to computers.";
+        : "You host, and others join with the game's code, best on the same wifi. Seats still empty when you start go to computers.";
     $("lRulesNote").textContent =
       (s.sixAgain ? "A 6 earns another roll. " : "One roll a turn, even a 6. ") +
       (s.bounce ? "A roll past 100 walks back the squares left over." : "Landing on 100 takes the exact roll; a roll past it stays put.");
@@ -316,6 +316,7 @@ export function initLadders({ showStart }) {
 
   function leave(message = "") {
     close();
+    forgetRelay();
     showStart({ edition: "ladders", message });
   }
 
@@ -849,7 +850,10 @@ export function initLadders({ showStart }) {
       const next = new Guest();
       attachGuest(next);
       try {
-        await next.connect(net.code, { pid: browserId(), name: playerName(), sname: playerName() });
+        // Through the relay straight away if the first join needed it.
+        const options = await rejoinOptions(net.code);
+        if (net.guest !== next) return;
+        await next.connect(net.code, { pid: browserId(), name: playerName(), sname: playerName() }, options);
       } catch {
         hostLost();
       }

@@ -10,7 +10,7 @@ functions.
 | `404.html`, `404.css` | Not-found page, still on the template's own styles. |
 | `sw.js` | Service worker: the offline shell, and the update bar's waiting worker. |
 | `manifest.json` | PWA manifest. |
-| `api/` | The leaderboard and replay API, below. Vercel does not route `api/_lib/`. |
+| `api/` | The leaderboard, replay and TURN credentials API, below. Vercel does not route `api/_lib/`. |
 | `css/` | `theme.css` is the uwuapps theme system verbatim; `style.css` is this app's layout. |
 | `js/` | ES modules, below. Every file must be in `PRECACHE` in `sw.js`. |
 | `fonts/` | Jua, self-hosted, with its licence. |
@@ -30,7 +30,7 @@ and the server always agree on a game.
 | `replay.js` | Plays a replay back, with keyframes for stepping back and seeking. |
 | `game.js` | The game screen: pre-game, play, input, pause, game over, submit, sharing, replays. |
 | `render.js` | Draws the board on the canvas, in the theme's colours. |
-| `party.js`, `p2p.js` | Party games, and pairing over PeerJS with STUN only. |
+| `party.js`, `p2p.js` | Party games, and pairing over PeerJS: direct with STUN first, then a Cloudflare TURN relay if that fails. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
@@ -149,8 +149,8 @@ rank, and a minimap bottom right. A big snake is fatter, turns more slowly,
 and sees further: the camera zooms out as it grows.
 
 **Others joining:** the world is open to others from its first second. The
-join code shows top left; tap it for the QR code and the link. Anyone on the
-same network joins with Play with others, then Join and the code, or the
+join code shows top left; tap it for the QR code and the link. Anyone
+with the code joins with Play with others, then Join and the code, or the
 link or QR code, at any time, up to twelve of them. Each joiner takes a
 computer snake's place, so a world holds about twenty snakes however many
 people are in it. Everyone runs the world on their own device in step from
@@ -218,17 +218,26 @@ and everyone else watches.
 
 The host's device runs the game with the host's difficulty and time limits,
 and sends the board to everyone on every move. The devices talk directly
-over WebRTC, set up through PeerJS's public broker with STUN only, as
-`STUN-p2p-spec.md` describes, so they have to be on the same network, or one
-on a hotspot from another. Guest wifi that isolates clients will not work. A
-guest who reloads or drops gets their seat back with the same code. The host
-pausing, or leaving the tab, pauses the game for everybody. Party games never
-go on the leaderboard, since the host's device could have played them any
+over WebRTC, set up through PeerJS's public broker. A guest tries the direct
+path first, with STUN, as `STUN-p2p-spec.md` describes. The same wifi, or a
+hotspot on one device that the others join, works best. If the direct path
+cannot open, the guest fetches short lived Cloudflare TURN credentials from
+`POST /api/turn` and retries once through the relay, as
+`docs/CFTURN-p2p-spec.md` describes. So other networks usually connect too,
+sometimes a little slower, and guest wifi that isolates clients may still
+connect through the relay. If the credentials are unavailable, pairing is
+direct only, as before. A code that needed the relay goes straight through it
+on a reconnect, in Slither and Snakes & Ladders too. A guest who reloads or
+drops gets their seat back with the same code. The host pausing, or leaving
+the tab, pauses the game for everybody. Party games never go on the leaderboard, since the host's device could have played them any
 way it liked; they can be replayed and shared like any other.
 
 **Privacy:** in a party game each device learns the others' public IP
 addresses, as any peer to peer connection does, and PeerJS's broker sees peer
-ids and IP addresses, never the game. The privacy policy should say so.
+ids and IP addresses, never the game. When the relay is used, Cloudflare
+carries the encrypted traffic and sees both devices' IP addresses, never the
+game, and a relayed guest's peers see a Cloudflare address rather than the
+guest's own. The privacy policy should say so.
 
 ## Offline
 
@@ -273,6 +282,7 @@ run can only be submitted with the key that started it.
 | `GET /api/leaderboard` | `?board=best` (default) or `total` | `board, entries`, cached 30 s |
 | `POST /api/replay/create` | `replay`, Classic's or Slither's | `id`, for the link `/r/<id>` |
 | `GET /api/replay` | `?id=<id>` | `id, kind, verified, created_at, replay`, cached a day |
+| `POST /api/turn` | none | `iceServers, ttl`, Cloudflare TURN credentials for party pairing, `ttl` four hours |
 
 Slither replays need `migrations/002`, may be up to 1 MB, have every name
 run through the leaderboard's word filter and every browser id dropped, and
@@ -282,8 +292,19 @@ Errors are `{ "error": code, "message"? }`: `400` bad input, `404` no such
 run for this browser, `409` already submitted or seed already used, `410` run
 older than three hours, `413` replay too large, `422` a game that does not
 play through. The reason a game was refused goes to the logs, not the caller.
-There is no login and there are no rate limits. `vercel.json` gives submit
-and replay creation up to 60 seconds, since they play a whole game through.
+There is no login, and the only rate limit is on `/api/turn`, below.
+`vercel.json` gives submit and replay creation up to 60 seconds, since they play a whole game through.
+
+`/api/turn` takes POST only and checks the Origin is the site's own, plus any
+exact origins listed in `TURN_ALLOWED_ORIGINS`. Without the variables below,
+or with `TURN_DISABLED` set, it answers `503` and pairing stays STUN only.
+
+**Rate limit:** add this Vercel Firewall rule by hand, since it is not in the
+repo. Request Path equals `/api/turn`, rate limit by IP, 30 requests per 60
+seconds, action Deny (`429`).
+
+**Emergency stop:** delete or regenerate the TURN key in Cloudflare (Realtime,
+then TURN Server) to stop it at once, or set `TURN_DISABLED` and redeploy.
 
 ## Environment variables (Vercel)
 
@@ -294,3 +315,7 @@ deployments, since anything in this directory would otherwise be served.
 |---|---|
 | `SUPABASE_URL` | The shared uwuapps project. |
 | `SUPABASE_SERVICE_KEY` | Service role key. Server side only, never sent to a browser. |
+| `CF_TURN_KEY_ID` | Cloudflare TURN key id. Required for `/api/turn`; without it, `503`. |
+| `CF_TURN_API_TOKEN` | Cloudflare TURN API token. Server side only. Required for `/api/turn`. |
+| `TURN_ALLOWED_ORIGINS` | Optional. Comma separated exact origins `/api/turn` accepts besides the site's own. |
+| `TURN_DISABLED` | Any value turns `/api/turn` off with `503`. Needs a redeploy. |

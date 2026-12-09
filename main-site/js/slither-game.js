@@ -1,7 +1,7 @@
 // Slither, on screen: the world on the full-screen canvas, steering by
 // pointer or finger, boosting, the join code top left, dying and playing
 // again, instant replays and sharing them, the skin builder, and the
-// networking that lets anyone on the same network drop into the world.
+// networking that lets anyone with the code drop into the world.
 //
 // Everyone in a world runs it side by side. The device that started it is
 // the host: it gathers every player's input, stamps each with the tick it
@@ -14,7 +14,7 @@
 
 import { api } from "./api.js";
 import { icon } from "./icons.js";
-import { CODE_LENGTH, Guest, Host, PROTOCOL_VERSION, generateCode } from "./p2p.js";
+import { CODE_LENGTH, Guest, Host, PROTOCOL_VERSION, forgetRelay, generateCode, rejoinOptions } from "./p2p.js";
 import { qrToSvg } from "./qr.js";
 import { makeSeed } from "./seed.js";
 import { getSettings, saveSettings } from "./settings.js";
@@ -186,6 +186,7 @@ export function initSlither({ showStart }) {
     if (role === "host" && guestsConnected() > 0) handOver();
     else if (role === "guest") net.guest?.send({ type: "bye" });
     stopNet();
+    forgetRelay();
     active = false;
     world = null;
     replay = null;
@@ -965,7 +966,10 @@ export function initSlither({ showStart }) {
       }
     });
     try {
-      await guest.connect(code, { pid: browserId(), name: playerName(), sname: playerName(), skin: storedSkin(store) });
+      // Through the relay straight away if the first join needed it.
+      const options = await rejoinOptions(code);
+      if (net.guest !== guest) return;
+      await guest.connect(code, { pid: browserId(), name: playerName(), sname: playerName(), skin: storedSkin(store) }, options);
     } catch {
       setNote("Could not reconnect. Check your connection.");
     }
@@ -1002,7 +1006,7 @@ export function initSlither({ showStart }) {
     $("worldLink").dataset.link = link;
     $("worldQr").innerHTML = open ? qrToSvg(link, { label: `Join link for code ${net.code}` }) : "";
     $("worldStatus").textContent = open
-      ? "Anyone on the same network can join now, any time, up to twelve."
+      ? "Anyone with the code can join now, any time, up to twelve. The same wifi works best."
       : net.status === "connecting"
         ? "Opening the world to others."
         : net.status === "migrating"

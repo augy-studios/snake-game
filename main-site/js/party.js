@@ -1,17 +1,31 @@
-// Party games: people on the same network playing on one board, together or
+// Party games: people, best on the same wifi, playing on one board, together or
 // against each other, with anyone past the four snakes watching and dropping
 // walls in the way or extra fruit.
 //
 // One device hosts and runs the game (js/rules.js, through js/game.js); the
 // others join with a six character code, a link or a QR code, and talk to it
-// directly over WebRTC, set up through PeerJS's public broker with STUN only,
-// per STUN-p2p-spec.md. The host is authoritative: guests send turns and
+// directly over WebRTC, set up through PeerJS's public broker, per
+// STUN-p2p-spec.md: STUN first, and a Cloudflare TURN relay when the direct
+// path will not open (docs/CFTURN-p2p-spec.md). The host is authoritative: guests send turns and
 // placements, and the host sends the whole board back on every move and at
 // least twenty times a second, which doubles as the heartbeat.
 
 import { GRID, MAX_SNAKES } from "./rules.js";
 import { cleanText } from "./replay-format.js";
-import { CODE_LENGTH, Guest, Host, PROTOCOL_VERSION, generateCode, isValidCode, normaliseCode } from "./p2p.js";
+import {
+  CODE_LENGTH,
+  Guest,
+  Host,
+  PROTOCOL_VERSION,
+  RELAY_TIMEOUT_MS,
+  forgetRelay,
+  generateCode,
+  getRelayIceServers,
+  isValidCode,
+  normaliseCode,
+  relayRemembered,
+  rememberRelay,
+} from "./p2p.js";
 import { qrToSvg } from "./qr.js";
 import { getSettings } from "./settings.js";
 import { closeModal, escapeHtml, openModal, store } from "./ui.js";
@@ -25,6 +39,8 @@ const PID_KEY = "uwusnek.partyId";
 const BEAT_MS = 50;
 const STALE_MS = 2500;
 const PING_MS = 1000;
+// Relay credentials are fetched ahead while a direct attempt is this slow.
+const PREFETCH_AFTER_MS = 5000;
 
 const $ = (id) => document.getElementById(id);
 
@@ -240,7 +256,7 @@ async function startHosting() {
     }
     if (detail.status === "waiting") {
       hosting.retriedTaken = false;
-      setHostStatus("Waiting for people to join. Everyone has to be on the same network.");
+      setHostStatus("Waiting for people to join. The same wifi works best.");
     } else if (detail.status === "connected") {
       setHostStatus("");
     } else if (detail.status === "error") {
@@ -428,49 +444,33 @@ const joining = {
   heardAt: 0,
   pinger: null,
   lastState: null,
+  // The direct attempt, or the one retry through the relay after it.
+  mode: "direct",
+  attempt: 0,
+  prefetch: null,
+  prefetchTimer: null,
 };
 
 function setGuestStatus(text) {
   $("guestStatus").textContent = text;
 }
 
-async function join(input) {
+async function join(input, { forceRelay = false } = {}) {
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
     $("partyMsg").textContent = `A code is ${CODE_LENGTH} characters.`;
     return;
   }
   if (hosting.host) stopHosting();
-  joining.guest?.close();
   joining.code = code;
   showView("guest");
-  setGuestStatus("Connecting.");
   $("reconnectBtn").hidden = true;
-
-  const guest = new Guest();
-  joining.guest = guest;
-  guest.addEventListener("status", ({ detail }) => {
-    if (joining.guest !== guest) return;
-    const s = detail.status;
-    $("reconnectBtn").hidden = !(s === "dropped" || s === "unreachable" || s === "error");
-    if (s === "connecting") setGuestStatus("Connecting.");
-    else if (s === "connected") {
-      setGuestStatus("Connected. Waiting for the host to start.");
-      store.set(LAST_KEY, code);
-      wakeLock(true);
-    } else if (s === "dropped") setGuestStatus("The connection dropped. Reconnect to get your place back.");
-    else if (s === "unreachable") {
-      setGuestStatus(
-        "Could not reach the host. Both have to be on the same network: join the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen."
-      );
-    } else if (s === "error") setGuestStatus(detail.message);
-  });
-  guest.addEventListener("message", ({ detail: { message } }) => {
-    if (joining.guest === guest) onHostMessage(message);
-  });
+  $("guestRelay").hidden = true;
 
   clearInterval(joining.pinger);
   joining.pinger = setInterval(() => {
+    const guest = joining.guest;
+    if (!guest) return;
     guest.send({ type: "ping" });
     // The host's snapshots are the heartbeat. Measured in time, so an
     // ordinary wifi stall does not trip it.
@@ -480,14 +480,99 @@ async function join(input) {
     }
   }, PING_MS);
 
+  // A code that needed the relay last time in this tab skips the direct
+  // attempt, so a reconnect does not spend fifteen seconds failing it again.
+  await attempt(code, forceRelay || relayRemembered(code) ? "relay" : "direct");
+}
+
+// One connection attempt. "direct" is STUN only, as before the relay;
+// "relay" adds the TURN servers from /api/turn and is tried at most once,
+// after the direct attempt reports unreachable.
+async function attempt(code, mode) {
+  const turn = ++joining.attempt;
+  joining.mode = mode;
+  clearTimeout(joining.prefetchTimer);
+  // Cleared first, so the old attempt's closing status is ignored.
+  const old = joining.guest;
+  joining.guest = null;
+  old?.close();
+
+  let iceServers; // undefined means STUN only
+  if (mode === "relay") {
+    showGuestStatus(code, { status: "connecting" });
+    iceServers = await (joining.prefetch || getRelayIceServers());
+    joining.prefetch = null;
+    if (turn !== joining.attempt) return; // left, or joined again, meanwhile
+    if (!iceServers) {
+      // Relay unavailable for whatever reason: say what the STUN-only build says.
+      showGuestStatus(code, { status: "unreachable" });
+      return;
+    }
+  }
+
+  const guest = new Guest();
+  joining.guest = guest;
+  guest.addEventListener("status", ({ detail }) => {
+    if (joining.guest === guest) onGuestStatus(code, detail);
+  });
+  guest.addEventListener("message", ({ detail: { message } }) => {
+    if (joining.guest === guest) onHostMessage(message);
+  });
+
   try {
     // The seat key, the name and whether to play travel with the connection,
     // so a reconnect brings all three back.
     // A Slither host reads the skin and the name for the world as well.
-    await guest.connect(code, { pid: partyId(), name: myName(), role: wantedRole, skin: storedSkin(store), sname: storedName(store) || myName() });
+    await guest.connect(
+      code,
+      { pid: partyId(), name: myName(), role: wantedRole, skin: storedSkin(store), sname: storedName(store) || myName() },
+      { iceServers, timeoutMs: mode === "relay" ? RELAY_TIMEOUT_MS : undefined }
+    );
   } catch {
-    setGuestStatus("Could not load pairing. Check your connection.");
+    if (joining.guest === guest) setGuestStatus("Could not load pairing. Check your connection.");
   }
+}
+
+function onGuestStatus(code, detail) {
+  const s = detail.status;
+  const direct = joining.mode === "direct";
+
+  // Warm the relay credentials while a slow direct attempt is still running.
+  if (s === "connecting" && direct) {
+    clearTimeout(joining.prefetchTimer);
+    joining.prefetchTimer = setTimeout(() => {
+      if (joining.mode === "direct" && joining.guest?.status === "connecting") joining.prefetch = getRelayIceServers();
+    }, PREFETCH_AFTER_MS);
+  }
+
+  // Only unreachable earns the relay: a wrong code or a broker error will not
+  // reach the host through it either. One retry, never more; the user stays
+  // on "connecting" across the two.
+  if (s === "unreachable" && direct) {
+    attempt(code, "relay");
+    return;
+  }
+
+  if (s !== "connecting") clearTimeout(joining.prefetchTimer);
+  if (s === "connected") rememberRelay(code, !direct);
+  showGuestStatus(code, detail);
+}
+
+function showGuestStatus(code, { status: s, message }) {
+  const relay = joining.mode === "relay";
+  $("reconnectBtn").hidden = !(s === "dropped" || s === "unreachable" || s === "error");
+  $("guestRelay").hidden = !(s === "connected" && relay);
+  if (s === "connecting") setGuestStatus(relay ? "Trying another route…" : "Connecting.");
+  else if (s === "connected") {
+    setGuestStatus("Connected. Waiting for the host to start.");
+    store.set(LAST_KEY, code);
+    wakeLock(true);
+  } else if (s === "dropped") setGuestStatus("The connection dropped. Reconnect to get your place back.");
+  else if (s === "unreachable") {
+    setGuestStatus(
+      "Could not reach the host. Try joining the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen."
+    );
+  } else if (s === "error") setGuestStatus(message);
 }
 
 function onHostMessage(message) {
@@ -499,6 +584,7 @@ function onHostMessage(message) {
       if (take) {
         const guest = joining.guest;
         clearInterval(joining.pinger);
+        clearTimeout(joining.prefetchTimer);
         joining.guest = null;
         store.set(LAST_KEY, joining.code);
         take(guest, joining.code, message);
@@ -593,9 +679,14 @@ function guestRole() {
 
 function leave({ quiet = false } = {}) {
   clearInterval(joining.pinger);
-  if (!quiet) joining.guest?.leave();
-  else joining.guest?.close();
+  clearTimeout(joining.prefetchTimer);
+  joining.attempt += 1; // drops a relay attempt still fetching credentials
+  joining.prefetch = null;
+  const guest = joining.guest;
   joining.guest = null;
+  if (!quiet) guest?.leave();
+  else guest?.close();
+  forgetRelay();
   joining.gameId = 0;
   store.set(LAST_KEY, "");
   wakeLock(false);

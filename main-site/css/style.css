@@ -694,6 +694,8 @@ body.party-pause #pauseOverlay .solo-only { display: none; }
   font-size: 0.85rem;
   transition: background 0.15s ease;
 }
+/* display above would beat the [hidden] attribute. */
+.btn[hidden] { display: none; }
 .btn svg { width: 16px; height: 16px; flex-shrink: 0; }
 .btn-primary {
   background: var(--brand-fill);

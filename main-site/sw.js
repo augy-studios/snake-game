@@ -37,7 +37,7 @@
 //    credentials from POST /api/turn are under rule 4 twice over: a POST,
 //    and /api/ (docs/CFTURN-p2p-spec.md).
 
-const VERSION = "uwusnek-v16";
+const VERSION = "uwusnek-v17";
 
 const SHELL = `uwusnek-shell-${VERSION}`;
 

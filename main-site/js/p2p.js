@@ -1,5 +1,5 @@
 // Host and guest pairing over PeerJS. The reference module from
-// STUN-p2p-spec.md at the repo root, with the Cloudflare TURN fallback from
+// docs/STUN-p2p-spec.md, with the Cloudflare TURN fallback from
 // docs/CFTURN-p2p-spec.md; read both before changing anything here.
 //
 // A guest tries STUN only first. When that reports `unreachable`, it fetches

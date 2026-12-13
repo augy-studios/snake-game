@@ -38,14 +38,14 @@ scripts/         pre-deploy checks and the engine's tests
 main-site/       the site Vercel deploys, including api/
 ```
 
-The specs at the root are what this is built to:
+The specs in `docs/` are what this is built to:
 
 | File | Covers |
 |---|---|
-| `uwuapps-theme.md`, `uwuapps-retrofit-time-mode.md` | The uwuapps theme system, with time-based mode |
-| `update-bar-spec.md` | The update prompt bar |
-| `edge-tray-spec.md` | The menu tray on the right edge |
-| `STUN-p2p-spec.md` | Party games' peer to peer pairing (the direct STUN path) |
+| `docs/uwuapps-theme.md`, `docs/uwuapps-retrofit-time-mode.md` | The uwuapps theme system, with time-based mode |
+| `docs/update-bar-spec.md` | The update prompt bar |
+| `docs/edge-tray-spec.md` | The menu tray on the right edge |
+| `docs/STUN-p2p-spec.md` | Party games' peer to peer pairing (the direct STUN path) |
 | `docs/CFTURN-p2p-spec.md` | Cloudflare TURN relay fallback for party pairing |
 
 ## First setup

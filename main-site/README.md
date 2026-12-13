@@ -219,7 +219,7 @@ and everyone else watches.
 The host's device runs the game with the host's difficulty and time limits,
 and sends the board to everyone on every move. The devices talk directly
 over WebRTC, set up through PeerJS's public broker. A guest tries the direct
-path first, with STUN, as `STUN-p2p-spec.md` describes. The same wifi, or a
+path first, with STUN, as `docs/STUN-p2p-spec.md` describes. The same wifi, or a
 hotspot on one device that the others join, works best. If the direct path
 cannot open, the guest fetches short lived Cloudflare TURN credentials from
 `POST /api/turn` and retries once through the relay, as

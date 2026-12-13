@@ -1,7 +1,7 @@
 // POST /api/turn -> { iceServers, ttl }
 //   Short-lived Cloudflare TURN credentials for a guest whose direct path
-//   failed. docs/CFTURN-p2p-spec.md at the repo root; read it, and
-//   STUN-p2p-spec.md before it, before changing anything here.
+//   failed. docs/CFTURN-p2p-spec.md; read it, and
+//   docs/STUN-p2p-spec.md before it, before changing anything here.
 //
 // Answers pages on this same site only, plus any exact origins listed in
 // TURN_ALLOWED_ORIGINS. The origin check stops other websites, not scripts:

@@ -17,6 +17,9 @@ import {
   Guest,
   Host,
   PROTOCOL_VERSION,
+  clearBannedPids,
+  loadBannedPids,
+  saveBannedPids,
   RELAY_TIMEOUT_MS,
   forgetRelay,
   generateCode,
@@ -36,6 +39,10 @@ import { MatchSearch, clearOnlineMatch, formatWait, loadOnlineMatch, saveOnlineM
 import { getChat } from "./chat-ui.js";
 import { createRelay } from "./chat-relay.js";
 import { chatEnabled } from "./chat-core.js";
+
+// Hidden player ids this host removed (js/player-id.js): kept in this tab so a
+// reload that hosts the same code again still refuses them.
+const bannedPids = new Set();
 
 const MAX_GUESTS = 7;
 const CODE_KEY = "uwusnek.hostCode";
@@ -303,6 +310,8 @@ function kickGuest(cid) {
   const p = guestList().find((g) => g.cid === cid);
   if (!p || !hosting.host) return;
   hosting.relay?.ban(p.link, p.pid);
+  if (p.link) hosting.host.banPlayer(p.link);
+  saveBannedPids(bannedPids);
   hosting.relay?.forget(p.cid);
   hosting.people.delete(p.pid);
   if (p.link) hosting.host.dismiss(p.link, { type: "kicked" });
@@ -326,12 +335,19 @@ async function startHosting(online = null) {
   }
   showView("host");
   let code;
-  if (online) code = online.code;
-  else {
+  let sameCode = false;
+  if (online) {
+    code = online.code;
+    sameCode = online.resume === true;
+  } else {
     const stored = store.get(CODE_KEY);
-    code = isValidCode(stored) ? stored : generateCode();
+    sameCode = isValidCode(stored);
+    code = sameCode ? stored : generateCode();
     store.set(CODE_KEY, code);
   }
+  // The same code again after a reload keeps the bans; a new one starts clean.
+  if (sameCode) loadBannedPids(bannedPids);
+  else clearBannedPids(bannedPids);
   hosting.online = online ? { size: online.size, since: performance.now(), resume: online.resume === true, first: online.first ?? performance.now() } : null;
   $("hostOnline").textContent = online?.resume ? `Reopened your online match: players can rejoin with code ${code}.` : "Online match";
   getChat().reset();
@@ -350,7 +366,7 @@ async function startHosting(online = null) {
   renderHost();
   setHostStatus("Opening the party.");
 
-  const host = new Host({ maxGuests: MAX_GUESTS });
+  const host = new Host({ maxGuests: MAX_GUESTS, bannedPids });
   hosting.host = host;
   host.addEventListener("status", ({ detail }) => {
     if (hosting.host !== host) return;
@@ -565,6 +581,7 @@ function stopHosting({ quiet = false } = {}) {
   // A moment for the goodbye to go out before the links close.
   setTimeout(() => host.close(), 150);
   hosting.people.clear();
+  clearBannedPids(bannedPids); // leaving on purpose ends the bans
   hosting.phase = "lobby";
   hosting.over = null;
   hosting.online = null;

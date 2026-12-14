@@ -681,6 +681,7 @@ export function initSlither({ showStart }) {
     if (!entry || role !== "host") return;
     const [link, peer] = entry;
     net.relay?.ban(link, peer.browser);
+    net.host.banPlayer(link);
     net.relay?.forget(String(player));
     net.peers.delete(link);
     net.host.dismiss(link, { type: "kicked" });
@@ -711,10 +712,18 @@ export function initSlither({ showStart }) {
     if ($("joinCount").textContent !== people) $("joinCount").textContent = people;
   }
 
+  const bans = { code: null, pids: new Set() };
+
   async function startHosting(code = generateCode(), { retries = 0 } = {}) {
     net.code = code;
     net.status = "connecting";
-    const host = new Host({ maxGuests: MAX_JOINERS });
+    // Hidden player ids removed from this world: kept while its code is, so a
+    // reopened host on the same code (retry, handover) still refuses them.
+    if (bans.code !== code) {
+      bans.code = code;
+      bans.pids.clear();
+    }
+    const host = new Host({ maxGuests: MAX_JOINERS, bannedPids: bans.pids });
     net.host = host;
     net.relay = createRelay({
       nameOf: (id) => world?.players[id]?.name,

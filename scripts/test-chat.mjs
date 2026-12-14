@@ -53,4 +53,127 @@ assert.equal(relay.isBanned("other", "pid-9"), true);
 assert.equal(relay.isBanned("other", "pid-1"), false);
 assert.equal(relay.isBanned(null, undefined), false);
 
+/* the hidden player id */
+const fakeStorage = (init = {}) => {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), m };
+};
+let nth = 0;
+const freshPlayerId = () => import(`../main-site/js/player-id.js?t=${nth++}`);
+globalThis.localStorage = fakeStorage();
+const pidA = await freshPlayerId();
+const id1 = pidA.getPlayerId();
+const { validPlayerId } = pidA;
+assert.equal(validPlayerId(id1), id1);
+assert.equal(pidA.getPlayerId(), id1, "stable across calls");
+assert.equal(globalThis.localStorage.getItem("uwugames.playerId"), id1);
+assert.equal((await freshPlayerId()).getPlayerId(), id1, "stable across a reload");
+globalThis.localStorage = fakeStorage({ "uwugames.playerId": "not valid!!" });
+const id2 = (await freshPlayerId()).getPlayerId();
+assert.ok(validPlayerId(id2) === id2 && id2 !== "not valid!!", "junk is replaced");
+assert.equal(globalThis.localStorage.getItem("uwugames.playerId"), id2);
+for (const bad of [null, undefined, 12345678, {}, ["abcdefgh"], "abc1234", "a".repeat(65), "abcdefgh!", "abcd efgh", "abcdefg\u00e9h", "<b>abcdefgh"]) {
+  assert.equal(validPlayerId(bad), null, String(bad));
+}
+assert.notEqual(validPlayerId("123e4567-e89b-12d3-a456-426614174000"), null);
+
+/* the host refuses a banned player id, over a fake PeerJS */
+class FakeLink {
+  constructor(peer, metadata = {}) {
+    this.peer = peer;
+    this.metadata = metadata;
+    this.sent = [];
+    this.closed = null;
+    this.handlers = {};
+  }
+  on(ev, fn) {
+    this.handlers[ev] = fn;
+  }
+  send(m) {
+    this.sent.push(m);
+  }
+  close(opts) {
+    this.closed = opts ?? {};
+  }
+}
+let fakePeer;
+globalThis.window = {
+  Peer: class {
+    constructor() {
+      fakePeer = this;
+      this.handlers = {};
+    }
+    on(ev, fn) {
+      this.handlers[ev] = fn;
+    }
+    destroy() {}
+  },
+};
+const p2p = await import("../main-site/js/p2p.js");
+const { Host, PROTOCOL_VERSION, loadBannedPids, saveBannedPids, clearBannedPids, BANNED_PIDS_KEY } = p2p;
+const PID = "123e4567-e89b-12d3-a456-426614174000";
+const hello = (pid) => ({ type: "hello", v: PROTOCOL_VERSION, pid });
+// A guest as the game sees it: the pid in its connection metadata (which is
+// what the host reads when the link opens) and in its hello.
+const connect = (peer, pid, { meta = true, sayHello = true } = {}) => {
+  const l = new FakeLink(peer, meta ? { pid: "tab-" + peer, hid: pid } : { pid: "tab-" + peer });
+  fakePeer.handlers.connection(l);
+  l.handlers.open?.();
+  if (sayHello) l.handlers.data?.(hello(pid));
+  return l;
+};
+const joined = [];
+const messages = [];
+const bans = new Set();
+const host = new Host({ maxGuests: 7, bannedPids: bans });
+await host.start("ABCDEF");
+host.addEventListener("join", (e) => joined.push(e.detail.id));
+host.addEventListener("message", (e) => messages.push(e.detail));
+connect("g-1", PID);
+assert.equal(joined.length, 1);
+assert.equal(host.banPlayer("g-1"), true);
+host.dismiss("g-1", { type: "kicked" });
+assert.ok(bans.has(PID));
+// A reload: a new peer id, the same hidden id. Refused before it takes a seat.
+const again = connect("g-2", PID);
+assert.equal(joined.length, 1, "no join event for a banned pid");
+assert.equal(host.links.size, 0);
+assert.deepEqual(again.sent, [{ type: "kicked" }]);
+assert.deepEqual(again.closed, { flush: true });
+assert.equal(messages.length, 1, "only the first guest's hello got through");
+// A guest that only sends the pid in its hello is refused at the hello.
+const late = connect("g-3", PID, { meta: false });
+assert.equal(messages.length, 1);
+assert.deepEqual(late.sent, [{ type: "kicked" }]);
+assert.equal(host.links.size, 0);
+// Someone else gets in.
+connect("g-4", "aaaaaaaa-bbbb-cccc");
+assert.equal(joined.length, 3, "the hello-only fallback joins, then is removed at its hello; a real guest sends the id with its link");
+assert.equal(messages.length, 2);
+// Bans survive a host reload on the same code.
+const tab = fakeStorage();
+saveBannedPids(bans, tab);
+assert.deepEqual(JSON.parse(tab.getItem(BANNED_PIDS_KEY)), [PID]);
+const restored = new Set();
+loadBannedPids(restored, tab);
+const host2 = new Host({ maxGuests: 7, bannedPids: restored });
+await host2.start("ABCDEF");
+const after = connect("g-5", PID);
+assert.deepEqual(after.sent, [{ type: "kicked" }]);
+tab.setItem(BANNED_PIDS_KEY, "{junk");
+const junked = new Set();
+loadBannedPids(junked, tab);
+assert.equal(junked.size, 0);
+clearBannedPids(restored, tab);
+assert.equal(restored.size, 0);
+assert.equal(tab.getItem(BANNED_PIDS_KEY), null);
+const many = new Set();
+const host3 = new Host({ maxGuests: 7, bannedPids: many });
+await host3.start("ABCDEF");
+for (let i = 0; i < 60; i++) {
+  connect(`m-${i}`, `pid-number-${String(i).padStart(3, "0")}`);
+  host3.banPlayer(`m-${i}`);
+}
+assert.equal(many.size, 50, "bans are capped at 50");
+
 console.log("\nAll passed.");

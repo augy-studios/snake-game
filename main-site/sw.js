@@ -37,7 +37,7 @@
 //    credentials from POST /api/turn are under rule 4 twice over: a POST,
 //    and /api/ (docs/CFTURN-p2p-spec.md).
 
-const VERSION = "uwusnek-v20";
+const VERSION = "uwusnek-v21";
 
 const SHELL = `uwusnek-shell-${VERSION}`;
 
@@ -70,6 +70,7 @@ const PRECACHE = [
   "/js/leaderboard.js",
   "/js/matchmaking.js",
   "/js/p2p.js",
+  "/js/player-id.js",
   "/js/party.js",
   "/js/qr.js",
   "/js/render.js",

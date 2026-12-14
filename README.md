@@ -84,6 +84,7 @@ never sent to or stored on any server; it is gone when the game ends.
 - The host limits each sender to 3 messages every 5 seconds, and can remove a
   player: they are told, their seat is freed and they cannot rejoin that
   game.
+- Kicks also use a hidden random per-browser id, so a reload doesn't get round them. The id isn't the leaderboard key and never leaves the game connection.
 
 ## Before every deploy
 

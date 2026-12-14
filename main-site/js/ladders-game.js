@@ -230,6 +230,7 @@ export function initLadders({ showStart }) {
     if (net.role !== "host" || s?.kind !== "guest") return;
     const { link, pid, name } = s;
     net.relay?.ban(link, pid);
+    if (link) net.host.banPlayer(link);
     net.relay?.forget(String(seat));
     if (link) {
       net.host.dismiss(link, { type: "kicked" });
@@ -709,11 +710,18 @@ export function initLadders({ showStart }) {
     $("lLobbyStart").focus();
   }
 
+  const bans = { code: null, pids: new Set() };
+
   async function startHosting(code, triedFresh = false) {
     net.code = code;
     net.status = "connecting";
     net.error = "";
-    const host = new Host({ maxGuests: MAX_GUESTS });
+    // Hidden player ids removed from this game: kept while its code is.
+    if (bans.code !== code) {
+      bans.code = code;
+      bans.pids.clear();
+    }
+    const host = new Host({ maxGuests: MAX_GUESTS, bannedPids: bans.pids });
     net.host = host;
     net.relay = createRelay({
       nameOf: (id) => net.seats[Number(id)]?.name,

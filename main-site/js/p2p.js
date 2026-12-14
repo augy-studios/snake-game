@@ -13,11 +13,15 @@
 // one, and the host can send a last message before closing a link
 // (`dismiss`).
 
+import { getPlayerId, validPlayerId } from "./player-id.js";
+
 const PEERJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js";
 const PEER_PREFIX = "uwusnek-";
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZ23456789";
 export const CODE_LENGTH = 6;
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+export const BANNED_PIDS_KEY = "uwusnek.bannedPids";
+export const BANNED_PIDS_MAX = 50;
 const CONNECT_TIMEOUT_MS = 15000;
 
 // Every new Peer passes its ICE list itself: PeerJS's default config
@@ -213,6 +217,12 @@ class Connection extends EventTarget {
     this.dispatchEvent(new CustomEvent("status", { detail: { status, ...detail } }));
   }
 
+  // A message from a link, before anyone sees it. The host refuses banned
+  // players here; everything else is let through.
+  accept() {
+    return true;
+  }
+
   bindLink(link) {
     // A link that closes without ever opening never reached the other device.
     let everOpened = false;
@@ -229,6 +239,7 @@ class Connection extends EventTarget {
     });
     link.on("data", (message) => {
       if (!message || typeof message !== "object" || typeof message.type !== "string") return;
+      if (!this.accept(link, message)) return;
       this.dispatchEvent(new CustomEvent("message", { detail: { message, from: link.peer } }));
     });
     link.on("close", finish);
@@ -260,10 +271,12 @@ class Connection extends EventTarget {
 /* ---- host ---- */
 
 export class Host extends Connection {
-  constructor({ maxGuests = 1 } = {}) {
+  constructor({ maxGuests = 1, bannedPids = new Set() } = {}) {
     super();
     this.maxGuests = maxGuests;
     this.links = new Map(); // guest peer id -> open link
+    this.bannedPids = bannedPids; // hidden player ids the host removed (js/player-id.js)
+    this.pids = new Map(); // guest peer id -> its player id. Never sent anywhere.
   }
 
   async start(code) {
@@ -276,6 +289,22 @@ export class Host extends Connection {
 
     this.peer.on("open", () => this.refreshStatus());
     this.peer.on("connection", (link) => {
+      // A removed player on a new link (a reload gives a new peer id) is
+      // refused before it can take a seat, or push anyone else out.
+      const hid = validPlayerId(link.metadata?.hid);
+      if (hid) this.pids.set(link.peer, hid);
+      if (hid && this.bannedPids.has(hid)) {
+        link.on("open", () => {
+          try {
+            link.send({ type: "kicked" });
+          } catch {
+            // Already closing.
+          }
+          link.close({ flush: true });
+        });
+        this.pids.delete(link.peer);
+        return;
+      }
       // The same player on a new link, after a reload or a dropped channel:
       // the old link is stale, and holding it would cost them their seat.
       const seat = link.metadata?.pid;
@@ -322,6 +351,33 @@ export class Host extends Connection {
   // A guest that dropped and one that never came look the same from here.
   refreshStatus() {
     if (this.peer) this.setStatus(this.links.size > 0 ? "connected" : "waiting");
+  }
+
+  // The same refusal for a hello that carries a banned player id, for a
+  // guest that did not put it in its connection metadata.
+  accept(link, message) {
+    if (message.type !== "hello") return true;
+    const pid = validPlayerId(message.pid);
+    if (pid) this.pids.set(link.peer, pid);
+    if (!pid || !this.bannedPids.has(pid)) return true;
+    this.links.delete(link.peer);
+    this.pids.delete(link.peer);
+    try {
+      link.send({ type: "kicked" });
+    } catch {
+      // Already closing.
+    }
+    link.close({ flush: true });
+    this.refreshStatus();
+    return false;
+  }
+
+  // Call before dismissing a removed guest: its player id is refused for as
+  // long as this set lives.
+  banPlayer(id) {
+    const pid = this.pids.get(id);
+    if (pid && this.bannedPids.size < BANNED_PIDS_MAX) this.bannedPids.add(pid);
+    return Boolean(pid);
   }
 
   // Removed before closing: close() emits "close" synchronously.
@@ -397,7 +453,7 @@ export class Guest extends Connection {
 
     // once, not on: a broker reconnect fires "open" again.
     this.peer.once("open", () => {
-      this.link = this.peer.connect(PEER_PREFIX + code, { reliable: true, metadata });
+      this.link = this.peer.connect(PEER_PREFIX + code, { reliable: true, metadata: { ...metadata, hid: getPlayerId() } });
       this.bindLink(this.link);
     });
     this.peer.on("error", (error) => {
@@ -411,7 +467,7 @@ export class Guest extends Connection {
     if (link !== this.link) return;
     clearTimeout(this.timer);
     this.setStatus("connected");
-    this.send({ type: "hello", v: PROTOCOL_VERSION });
+    this.send({ type: "hello", v: PROTOCOL_VERSION, pid: getPlayerId() });
   }
 
   onLinkClosed(link, everOpened) {
@@ -453,5 +509,42 @@ export class Guest extends Connection {
   close() {
     this.hangUp();
     this.setStatus("idle");
+  }
+}
+
+/* ---- banned player ids, kept for this tab ---- */
+
+function tabStorage() {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+// So a host that reloads and hosts the same code again still refuses them.
+export function loadBannedPids(set, storage = tabStorage()) {
+  try {
+    const list = JSON.parse(storage?.getItem(BANNED_PIDS_KEY) ?? "[]");
+    if (Array.isArray(list)) for (const id of list.slice(0, BANNED_PIDS_MAX)) if (validPlayerId(id)) set.add(id);
+  } catch {
+    // Unreadable: no bans restored.
+  }
+}
+
+export function saveBannedPids(set, storage = tabStorage()) {
+  try {
+    storage?.setItem(BANNED_PIDS_KEY, JSON.stringify([...set].slice(-BANNED_PIDS_MAX)));
+  } catch {
+    // Storage refused: the bans last until the page does.
+  }
+}
+
+export function clearBannedPids(set, storage = tabStorage()) {
+  set.clear();
+  try {
+    storage?.removeItem(BANNED_PIDS_KEY);
+  } catch {
+    // Nothing to clear.
   }
 }

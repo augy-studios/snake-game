@@ -48,4 +48,38 @@ globalThis.fetch = async (url, init) => {
 };
 await post({ ...ok });
 assert.equal(calls.find((c) => c.name === "uwugames_match_poll").body.p_skill, null);
+
+// Reopening a match after a reload: remembered per tab, 15 minutes, validated.
+const { RESUME_KEY, RESUME_MAX_AGE_MS, clearOnlineMatch, loadOnlineMatch, saveOnlineMatch } = await import("../main-site/js/matchmaking.js");
+const mem = () => {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+};
+const store = mem();
+assert.equal(loadOnlineMatch(store, 1000), null);
+const match = { role: "host", code: "ABC234", size: 3, players: [{ name: "A", host: true }], settings: { mode: "Together" }, mode: "versus" };
+saveOnlineMatch(store, match, 1000);
+const back = loadOnlineMatch(store, 1000 + 60000);
+assert.equal(back.role, "host");
+assert.equal(back.code, "ABC234");
+assert.equal(back.size, 3);
+assert.equal(back.mode, "versus");
+// Older than 15 minutes: gone, and removed.
+assert.equal(loadOnlineMatch(store, 1000 + RESUME_MAX_AGE_MS), null);
+assert.equal(store.getItem(RESUME_KEY), null);
+// Rubbish is rejected and removed.
+for (const bad of ["not json", JSON.stringify({ role: "x", code: "ABC234", size: 2, at: 1 }), JSON.stringify({ role: "guest", code: "nope", size: 2, at: 1 }), JSON.stringify({ role: "guest", code: "ABC234", size: 99, at: 1 })]) {
+  store.setItem(RESUME_KEY, bad);
+  assert.equal(loadOnlineMatch(store, 2), null);
+  assert.equal(store.getItem(RESUME_KEY), null);
+}
+saveOnlineMatch(store, { ...match, role: "guest" }, 5);
+assert.equal(loadOnlineMatch(store, 6).role, "guest");
+clearOnlineMatch(store);
+assert.equal(loadOnlineMatch(store, 6), null);
+// Blocked storage never throws.
+const blocked = { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); } };
+saveOnlineMatch(blocked, match);
+assert.equal(loadOnlineMatch(blocked), null);
+clearOnlineMatch(blocked);
 console.log("\nAll passed.");

@@ -158,3 +158,68 @@ export function formatWait(ms) {
   const s = Math.floor(ms / 1000);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
+
+/* ---- Reopening a match after a reload ----
+   When a match forms, this tab remembers it, so a reload reopens the same
+   code as an ordinary party: the host hosts it again and the guests rejoin.
+   Per tab (sessionStorage), gone after 15 minutes, and cleared by anything
+   that ends the party. Pure over the storage it is given, so it can be tested. */
+
+export const RESUME_KEY = "uwusnek.onlineMatch";
+export const RESUME_MAX_AGE_MS = 15 * 60 * 1000;
+
+export function saveOnlineMatch(storage, { role, code, size, players = [], settings = {}, mode = "coop" }, now = Date.now()) {
+  try {
+    storage.setItem(RESUME_KEY, JSON.stringify({ role, code, size, players, settings, mode, at: now }));
+  } catch {
+    // Storage blocked: a reload simply does not reopen it.
+  }
+}
+
+export function clearOnlineMatch(storage) {
+  try {
+    storage.removeItem(RESUME_KEY);
+  } catch {
+    // As above.
+  }
+}
+
+// The remembered match, checked like any stored input, or null. A stale or
+// unreadable entry is removed.
+export function loadOnlineMatch(storage, now = Date.now()) {
+  let raw = null;
+  try {
+    raw = storage.getItem(RESUME_KEY);
+  } catch {
+    return null;
+  }
+  if (raw === null) return null;
+  let m = null;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    // Dropped below.
+  }
+  const fresh = m && typeof m === "object" && Number.isFinite(m.at) && now - m.at >= 0 && now - m.at < RESUME_MAX_AGE_MS;
+  const valid =
+    fresh &&
+    (m.role === "host" || m.role === "guest") &&
+    typeof m.code === "string" &&
+    /^[A-Z0-9]{6}$/.test(m.code) &&
+    Number.isInteger(m.size) &&
+    m.size >= 2 &&
+    m.size <= 16;
+  if (!valid) {
+    clearOnlineMatch(storage);
+    return null;
+  }
+  return {
+    role: m.role,
+    code: m.code,
+    size: m.size,
+    mode: m.mode === "versus" ? "versus" : "coop",
+    players: Array.isArray(m.players) ? m.players.slice(0, 16).map((p) => ({ name: String(p?.name ?? "").slice(0, 40), host: p?.host === true })) : [],
+    settings: m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? m.settings : {},
+    at: m.at,
+  };
+}

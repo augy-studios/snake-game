@@ -275,6 +275,13 @@ seconds.
   starts when everyone is in, or after 30 seconds with at least two; with
   nobody by then it offers to search again. Guests retry for up to 20 seconds
   while the host registers.
+- **Reload:** the match is remembered in this tab (`sessionStorage`,
+  `uwusnek.onlineMatch`, 15 minutes) and cleared when the party ends, is left
+  or removes you. After a reload the host reopens the same code as an
+  ordinary party (started by hand, the saved personal host code untouched,
+  retrying while the broker still holds the old registration) and a guest
+  rejoins it with the same retry. A reload never starts a new search, and a
+  game in progress returns to the lobby.
 - **Migrations:** `migrations/004_uwugames_matchmaking.sql` (shared, already
   applied) and `migrations/005_uwusnek_match_skill.sql` (run it in the
   Supabase SQL editor; until then searches are unrated).

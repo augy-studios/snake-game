@@ -32,7 +32,7 @@ import { closeModal, escapeHtml, openModal, store } from "./ui.js";
 import { TOOL_COOLDOWN_MS } from "./game.js";
 import { storedName, storedSkin } from "./slither-skins.js";
 import { clientKey } from "./api.js";
-import { MatchSearch, formatWait } from "./matchmaking.js";
+import { MatchSearch, clearOnlineMatch, formatWait, loadOnlineMatch, saveOnlineMatch } from "./matchmaking.js";
 import { getChat } from "./chat-ui.js";
 import { createRelay } from "./chat-relay.js";
 import { chatEnabled } from "./chat-core.js";
@@ -52,6 +52,23 @@ const MATCH_WAIT_MS = 30000;
 const MATCH_JOIN_RETRY_MS = 2000;
 const MATCH_JOIN_GIVE_UP_MS = 20000;
 const SIZE_KEY = "uwusnek.matchSize";
+// A reload reopens the same code, as an ordinary party; how long a host keeps
+// retrying while the broker still holds the old registration.
+const RESUME_HOST_RETRY_MS = 2000;
+const RESUME_HOST_GIVE_UP_MS = 20000;
+
+// Per tab, never shared: sessionStorage may be blocked, then nothing resumes.
+const tabStorage = () => {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+};
+const forgetMatch = () => {
+  const storage = tabStorage();
+  if (storage) clearOnlineMatch(storage);
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -315,7 +332,8 @@ async function startHosting(online = null) {
     code = isValidCode(stored) ? stored : generateCode();
     store.set(CODE_KEY, code);
   }
-  hosting.online = online ? { size: online.size, since: performance.now() } : null;
+  hosting.online = online ? { size: online.size, since: performance.now(), resume: online.resume === true, first: online.first ?? performance.now() } : null;
+  $("hostOnline").textContent = online?.resume ? `Reopened your online match: players can rejoin with code ${code}.` : "Online match";
   getChat().reset();
   hosting.relay = createRelay({
     nameOf: (cid) => (cid === HOST_CHAT_ID ? myName() || "Host" : guestList().find((p) => p.cid === cid)?.name),
@@ -336,6 +354,19 @@ async function startHosting(online = null) {
   hosting.host = host;
   host.addEventListener("status", ({ detail }) => {
     if (hosting.host !== host) return;
+    if (detail.taken && hosting.online?.resume) {
+      // Reopening after a reload: the broker may still hold the old
+      // registration for a few seconds, so try the same code again.
+      const again = hosting.online;
+      if (performance.now() - again.first < RESUME_HOST_GIVE_UP_MS) {
+        hosting.host = null;
+        host.close();
+        setTimeout(() => {
+          if (!hosting.host) startHosting({ code, size: again.size, resume: true, first: again.first });
+        }, RESUME_HOST_RETRY_MS);
+        return;
+      }
+    }
     if (detail.taken && hosting.online) {
       // The match's code is taken: others are already on their way to it.
       matchFailed("That match could not start.");
@@ -347,6 +378,10 @@ async function startHosting(online = null) {
       hosting.retriedTaken = true;
       restartWithFreshCode();
       return;
+    }
+    if (detail.status === "waiting" || detail.status === "connected") {
+      // A reopened match is an ordinary party from here: no auto start.
+      if (hosting.online?.resume) hosting.online = null;
     }
     if (detail.status === "waiting") {
       hosting.retriedTaken = false;
@@ -534,6 +569,7 @@ function stopHosting({ quiet = false } = {}) {
   hosting.over = null;
   hosting.online = null;
   hosting.relay = null;
+  forgetMatch();
   $("hostOnline").hidden = true;
   syncChat();
   wakeLock(false);
@@ -849,6 +885,7 @@ function leave({ quiet = false } = {}) {
   if (!quiet) guest?.leave();
   else guest?.close();
   forgetRelay();
+  forgetMatch();
   joining.gameId = 0;
   joining.me = "";
   store.set(LAST_KEY, "");
@@ -938,6 +975,9 @@ function startSearch() {
 }
 
 function onMatched(m) {
+  const mode = m.settings.mode === "Against each other" ? "versus" : "coop";
+  const storage = tabStorage();
+  if (storage) saveOnlineMatch(storage, { role: m.role, code: m.code, size: m.size, players: m.players, settings: m.settings, mode });
   const names = m.players.map((p, i) => p.name || `Player ${i + 1}`);
   const summary = `Match found: ${names.join(", ")}.${optionsText(m.settings) ? ` Host's options: ${optionsText(m.settings)}.` : ""}`;
   if (m.role === "host") {
@@ -1141,12 +1181,32 @@ export function initParty(controller, hooks = {}) {
   }, 1000);
   setInterval(() => hosting.host && broadcast(), BEAT_MS);
 
+  resumeOnlineMatch();
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (wantLock) wakeLock(true);
     // Back from the background with a channel that died meanwhile.
     if (joining.guest?.status === "dropped") join(joining.code);
   });
+}
+
+// After a reload: reopen this tab's online match as an ordinary party. The
+// host hosts the same code again; a guest rejoins it with the match flow's own
+// retry for a host that is reloading too. Never searches again.
+function resumeOnlineMatch() {
+  if (/^\/(join|r)(\/|$)/.test(location.pathname)) return;
+  const storage = tabStorage();
+  const saved = storage ? loadOnlineMatch(storage) : null;
+  if (!saved) return;
+  openParty();
+  if (saved.role === "host") {
+    hosting.mode = saved.mode;
+    startHosting({ code: saved.code, size: saved.size, resume: true });
+  } else {
+    $("guestOnline").textContent = `Reopened your online match: rejoining code ${saved.code}.`;
+    join(saved.code, { online: { since: performance.now(), retry: null } });
+  }
 }
 
 export const partyHooks = {

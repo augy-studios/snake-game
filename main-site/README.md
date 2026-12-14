@@ -32,6 +32,7 @@ and the server always agree on a game.
 | `render.js` | Draws the board on the canvas, in the theme's colours. |
 | `matchmaking.js` | Online matches: the search client for `POST /api/match`. |
 | `party.js`, `p2p.js` | Party games, and pairing over PeerJS: direct with STUN first, then a Cloudflare TURN relay if that fails. |
+| `chat-core.js`, `chat-relay.js`, `chat-ui.js` | Live chat: the shared word filter and rate limit (copied unchanged between uwuapps), the host's relay and bans, and the button and panel. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
 | `theme.js`, `icons.js`, `ui.js`, `update-bar.js`, `app.js` | Theme, inline SVG icons, modal and storage helpers, the update bar, and boot. |
@@ -239,6 +240,20 @@ ids and IP addresses, never the game. When the relay is used, Cloudflare
 carries the encrypted traffic and sees both devices' IP addresses, never the
 game, and a relayed guest's peers see a Cloudflare address rather than the
 guest's own. The privacy policy should say so.
+
+## Live chat
+
+Classic parties (and so online matches), Slither worlds and Snakes & Ladders
+games all have chat. Guests send `{type:"chat", text}` to the host, which
+cleans it (`cleanChat`), limits each sender to 3 messages per 5 seconds (a
+`chatSlow` reply to that sender otherwise) and broadcasts
+`{type:"chat", from, name, text}` to everyone including the sender; the name is
+the host's own record, never the message's. `kicked` tells a removed guest; the
+host closes its link, frees its seat and refuses its browser id for the rest of
+the session. Nothing is stored or sent to a server. Older builds ignore the
+new message types, so `PROTOCOL_VERSION` is unchanged. Settings has the
+device-wide switch (`uwugames.chatOff`). Slither keeps chat through a host
+move, but a removed player's ban lasts only while that device hosts.
 
 ## Online matches
 

@@ -67,6 +67,23 @@ percentile from the browser's own leaderboard runs. Run
 for `/api/match`: rate limit by IP, 120 requests per 60 seconds, Deny. Details
 in `main-site/README.md`.
 
+## Live chat
+
+Every multiplayer game has chat: Classic parties (players and watchers, online
+matches included), Slither worlds and Snakes & Ladders games. It is peer to
+peer only, relayed by the host over the game's existing connection, and is
+never sent to or stored on any server; it is gone when the game ends.
+
+- Free text up to 140 characters through the same word filter as
+  links.gftv.asia (`js/chat-core.js`, copied unchanged between apps), plus
+  one-tap quick replies.
+- A player can mute someone (this device only, until the game ends) and turn
+  chat off for the whole device in Settings or from the panel. Off hides the
+  button, sends nothing and drops what arrives; a host still relays for others.
+- The host limits each sender to 3 messages every 5 seconds, and can remove a
+  player: they are told, their seat is freed and they cannot rejoin that
+  game.
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep
@@ -78,6 +95,7 @@ node scripts/test-rules.mjs
 node scripts/test-slither.mjs
 node scripts/test-ladders.mjs
 node scripts/test-match.mjs
+node scripts/test-chat.mjs
 node scripts/check-sw.mjs
 node scripts/check-precache.mjs
 node scripts/check-theme.mjs

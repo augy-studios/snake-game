@@ -11,6 +11,7 @@ import { cleanSlitherReplay } from "./slither-replay.js";
 import { api } from "./api.js";
 import { cleanReplay, unpackReplay } from "./replay-format.js";
 import { normaliseCode } from "./p2p.js";
+import { initChatSetting } from "./chat-ui.js";
 
 /* Theme modal, per uwuapps-theme.md section 6. */
 
@@ -246,6 +247,7 @@ function boot() {
   initTray();
   initFullscreen();
   initSettings();
+  initChatSetting();
   const hooks = { ...partyHooks };
   const game = initGame(hooks);
   const slither = initSlither({ showStart: (opts) => game.showStart(opts) });

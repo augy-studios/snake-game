@@ -28,6 +28,9 @@ import { LAST, MAX_PLAYERS, RULES_VERSION, newGame, playTurn, restoreGame, rollD
 import { drawLaddersBoard, forgetBoard, readBoardTheme, snakePoint, spotOf } from "./ladders-render.js";
 import { playerName } from "./slither-game.js";
 import { closeModal, escapeHtml, store } from "./ui.js";
+import { getChat } from "./chat-ui.js";
+import { createRelay } from "./chat-relay.js";
+import { chatEnabled } from "./chat-core.js";
 import { fitForSnake } from "./wordfilter.js";
 
 const SETUP_KEY = "uwusnek.ladders";
@@ -183,7 +186,61 @@ export function initLadders({ showStart }) {
     reconnects: 0,
     beat: null,
     retry: null,
+    relay: null, // live chat, while hosting
   };
+
+  /* ---- Live chat ----
+     A player is keyed by their seat number. */
+
+  let chatSig = "";
+  function syncChat() {
+    const chat = getChat();
+    const hosting = net.role === "host";
+    const live =
+      Boolean(net.role) &&
+      (hosting ? net.seats.some((s) => s.kind === "guest" && s.link) : net.status === "open" && mySeat >= 0 && net.seats.length > 0);
+    if (!live) {
+      if (chat.isActive()) chat.reset();
+      chatSig = "";
+      return;
+    }
+    const people = net.seats
+      .map((s, i) => ({ id: String(i), name: s.name, self: i === mySeat, kind: s.kind }))
+      .filter((p) => p.kind === "host" || p.kind === "guest")
+      .map(({ kind, ...p }) => p);
+    const sig = `${net.role}|${people.map((p) => `${p.id}:${p.name}:${p.self}`).join(",")}`;
+    if (sig === chatSig && chat.isActive()) return;
+    chatSig = sig;
+    chat.configure({
+      canKick: () => net.role === "host",
+      onKick: (id) => kickSeat(Number(id)),
+      onSend: (text) => {
+        if (net.role === "host") net.relay?.fromHost(String(mySeat), text);
+        else net.guest?.send({ type: "chat", text });
+      },
+    });
+    chat.setActive(true);
+    chat.setPeople(people);
+  }
+
+  // Host only: told, link closed, seat freed (in the lobby) or handed to the
+  // computer (in a game), and refused for the rest of this game.
+  function kickSeat(seat) {
+    const s = net.seats[seat];
+    if (net.role !== "host" || s?.kind !== "guest") return;
+    const { link, pid, name } = s;
+    net.relay?.ban(link, pid);
+    net.relay?.forget(String(seat));
+    if (link) {
+      net.host.dismiss(link, { type: "kicked" });
+      dropLink(link);
+    }
+    // A seat whose player was already away has no link to drop.
+    else if (net.lobby) net.seats[seat] = { kind: "open", name: "" };
+    getChat().system(`${name} was removed`);
+    chatSig = "";
+    renderLobby();
+  }
 
   /* ---- The pre-game screen ---- */
 
@@ -532,6 +589,7 @@ export function initLadders({ showStart }) {
   let hudCache = "";
   function renderHud() {
     if (!game) return;
+    syncChat();
     const html = game.players
       .map((p, i) => {
         const on = !game.over && i === game.turn;
@@ -657,6 +715,15 @@ export function initLadders({ showStart }) {
     net.error = "";
     const host = new Host({ maxGuests: MAX_GUESTS });
     net.host = host;
+    net.relay = createRelay({
+      nameOf: (id) => net.seats[Number(id)]?.name,
+      toOne: (id, message) => {
+        const link = net.seats[Number(id)]?.link;
+        if (link) net.host?.send(message, link);
+      },
+      toAll: (message) => broadcast(message),
+      show: (message) => chatEnabled() && getChat().receive({ from: message.from, name: message.name, text: message.text, self: message.from === String(mySeat) }),
+    });
     host.addEventListener("status", ({ detail }) => {
       if (net.host !== host) return;
       if (detail.taken && !triedFresh) {
@@ -678,6 +745,10 @@ export function initLadders({ showStart }) {
       if (net.host !== host) return;
       const m = detail.metadata ?? {};
       const pid = typeof m.pid === "string" ? m.pid.slice(0, 24) : detail.id;
+      if (net.relay?.isBanned(detail.id, pid)) {
+        host.dismiss(detail.id, { type: "kicked" });
+        return;
+      }
       net.links.set(detail.id, { pid, name: cleanName(m.sname || m.name) });
     });
     host.addEventListener("leave", ({ detail }) => net.host === host && dropLink(detail.id));
@@ -763,6 +834,11 @@ export function initLadders({ showStart }) {
       case "roll": {
         const seat = net.seats.findIndex((s) => s.kind === "guest" && s.link === from);
         if (seat >= 0 && active && phase === "wait" && game.turn === seat && m.seq === game.seq) roll();
+        break;
+      }
+      case "chat": {
+        const seat = net.seats.findIndex((s) => s.kind === "guest" && s.link === from);
+        if (seat >= 0 && typeof m.text === "string") net.relay?.fromGuest(String(seat), m.text);
         break;
       }
       case "bye":
@@ -925,6 +1001,18 @@ export function initLadders({ showStart }) {
       case "closed":
         leave("The host ended the game.");
         break;
+      case "kicked":
+        leave("The host removed you from the game.");
+        break;
+      case "chat":
+        if (typeof m.text === "string" && chatEnabled()) {
+          const from = String(m.from ?? "").slice(0, 4);
+          getChat().receive({ from, name: String(m.name ?? "Player").slice(0, 20), text: m.text.slice(0, 280), self: from === String(mySeat) });
+        }
+        break;
+      case "chatSlow":
+        getChat().slow();
+        break;
       default:
         break;
     }
@@ -971,6 +1059,9 @@ export function initLadders({ showStart }) {
       guest.leave();
     }
     net.role = null;
+    net.relay = null;
+    getChat().reset();
+    chatSig = "";
     net.lobby = false;
     net.links.clear();
     net.pending = [];
@@ -981,6 +1072,7 @@ export function initLadders({ showStart }) {
   /* ---- The lobby: the code, who is in, and Start ---- */
 
   function renderLobby() {
+    syncChat();
     if (!net.lobby) return;
     const hosting = net.role === "host";
     $("lLobbyTitle").textContent = hosting ? "Waiting for players" : "Waiting for the host to start";
@@ -1019,7 +1111,11 @@ export function initLadders({ showStart }) {
         const name = s.kind === "open" ? "Open seat" : escapeHtml(s.name) + (i === mySeat ? " (you)" : "");
         const role =
           s.kind === "host" ? "Host" : s.kind === "guest" ? (away(i) ? "Away" : "Joined") : s.kind === "computer" ? "Computer" : "Waiting";
-        return `<li><span class="pp-name"><span class="dot" style="background:var(--snake-${i + 1})"></span> ${name}</span><span class="pp-role">${role}</span></li>`;
+        const kick =
+          hosting && s.kind === "guest"
+            ? `<button class="chat-link danger" type="button" data-kick="${i}" aria-label="Remove ${escapeHtml(s.name)}">Remove</button>`
+            : "";
+        return `<li><span class="pp-name"><span class="dot" style="background:var(--snake-${i + 1})"></span> ${name}</span><span class="pp-role">${role}</span>${kick}</li>`;
       })
       .join("");
   }
@@ -1161,6 +1257,13 @@ export function initLadders({ showStart }) {
   stage.addEventListener("pointercancel", () => {
     press = null;
   });
+  $("lLobbySeats").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-kick]");
+    if (!btn) return;
+    const seat = Number(btn.dataset.kick);
+    if (window.confirm(`Remove ${net.seats[seat]?.name ?? "this player"}?`)) kickSeat(seat);
+  });
+  window.addEventListener("uwugames:chat", () => getChat().refresh());
   window.addEventListener("keydown", onKeyDown);
   $("brand").addEventListener("pointerdown", onBrandTap);
 

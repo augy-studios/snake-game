@@ -41,6 +41,9 @@ import { drawPreview, drawWorld, readTheme } from "./slither-render.js";
 import { MAX_COLORS, OUTFITS, PALETTE, PATTERNS, PRESETS, cleanSkin, parseSkin, saveName, saveSkin, skinCode, storedName, storedSkin } from "./slither-skins.js";
 import { closeModal, escapeHtml, hydrateIcons, openModal, store } from "./ui.js";
 import { fitForSnake } from "./wordfilter.js";
+import { getChat } from "./chat-ui.js";
+import { createRelay } from "./chat-relay.js";
+import { chatEnabled } from "./chat-core.js";
 import { planAutoplay } from "./slither-autoplay.js";
 
 const MAX_JOINERS = 12;
@@ -183,6 +186,7 @@ export function initSlither({ showStart }) {
 
   function leave() {
     closeReplay(false);
+    getChat().reset();
     if (role === "host" && guestsConnected() > 0) handOver();
     else if (role === "guest") net.guest?.send({ type: "bye" });
     stopNet();
@@ -611,6 +615,7 @@ export function initSlither({ showStart }) {
       $("slitherStats").innerHTML = html;
     }
     renderJoinChip();
+    syncChat();
   }
 
   function setNote(text) {
@@ -634,8 +639,57 @@ export function initSlither({ showStart }) {
     migrating: false,
     handover: false,
     retry: null,
+    relay: null, // live chat, while hosting
   };
   let nextPlayer = 1;
+
+  /* ---- Live chat ----
+     Players are keyed by their player number in the world, which every copy
+     of the world shares, so chat survives the host moving. */
+
+  let chatSig = "";
+  function syncChat() {
+    const chat = getChat();
+    const live = active && world && net.status === "open" && (role === "host" ? guestsConnected() > 0 : !net.waiting);
+    if (!live) {
+      if (chat.isActive()) chat.reset();
+      chatSig = "";
+      return;
+    }
+    const people = Object.entries(world.players)
+      .filter(([, p]) => p.connected)
+      .map(([k, p]) => ({ id: k, name: p.name, self: Number(k) === me }));
+    const sig = `${role}|${people.map((p) => `${p.id}:${p.name}:${p.self}`).join(",")}`;
+    if (sig === chatSig && chat.isActive()) return;
+    chatSig = sig;
+    chat.configure({
+      canKick: () => role === "host",
+      onKick: (id) => kickPlayer(Number(id)),
+      onSend: (text) => {
+        if (role === "host") net.relay?.fromHost(String(me), text);
+        else net.guest?.send({ type: "chat", text });
+      },
+    });
+    chat.setActive(true);
+    chat.setPeople(people);
+  }
+
+  // Host only: the joiner is told and dropped, their snake leaves like a
+  // goodbye, and their browser is refused for as long as this device hosts.
+  function kickPlayer(player) {
+    const entry = [...net.peers.entries()].find(([, p]) => p.player === player);
+    if (!entry || role !== "host") return;
+    const [link, peer] = entry;
+    net.relay?.ban(link, peer.browser);
+    net.relay?.forget(String(player));
+    net.peers.delete(link);
+    net.host.dismiss(link, { type: "kicked" });
+    pending.push([3, player]);
+    getChat().system(`${peer.name} was removed`);
+    sendSuccession();
+    renderWorldModal();
+    chatSig = "";
+  }
 
   const guestsConnected = () => [...net.peers.values()].filter((p) => p.ready).length;
 
@@ -662,6 +716,15 @@ export function initSlither({ showStart }) {
     net.status = "connecting";
     const host = new Host({ maxGuests: MAX_JOINERS });
     net.host = host;
+    net.relay = createRelay({
+      nameOf: (id) => world?.players[id]?.name,
+      toOne: (id, message) => {
+        const entry = [...net.peers.entries()].find(([, p]) => String(p.player) === id);
+        if (entry) net.host?.send(message, entry[0]);
+      },
+      toAll: (message) => broadcast(message),
+      show: (message) => chatEnabled() && getChat().receive({ from: message.from, name: message.name, text: message.text, self: message.from === String(me) }),
+    });
     let triedFresh = false;
     host.addEventListener("status", ({ detail }) => {
       if (net.host !== host) return;
@@ -694,6 +757,10 @@ export function initSlither({ showStart }) {
     });
     host.addEventListener("join", ({ detail }) => {
       const m = detail.metadata ?? {};
+      if (net.relay?.isBanned(detail.id, typeof m.pid === "string" ? m.pid.slice(0, 24) : null)) {
+        host.dismiss(detail.id, { type: "kicked" });
+        return;
+      }
       net.peers.set(detail.id, {
         browser: typeof m.pid === "string" ? m.pid.slice(0, 24) : detail.id,
         name: String(m.sname || m.name || "").slice(0, 20) || `Player ${nextPlayer + 1}`,
@@ -746,6 +813,9 @@ export function initSlither({ showStart }) {
         break;
       case "auto":
         if (peer.player != null && int(m.on, 0, 1)) pending.push([5, peer.player, m.on]);
+        break;
+      case "chat":
+        if (peer.ready && peer.player != null && typeof m.text === "string") net.relay?.fromGuest(String(peer.player), m.text);
         break;
       case "bye":
         if (peer.player != null) pending.push([3, peer.player]);
@@ -896,6 +966,19 @@ export function initSlither({ showStart }) {
       case "handover":
         net.handover = true;
         break;
+      case "chat":
+        if (typeof m.text === "string" && chatEnabled()) {
+          const from = String(m.from ?? "").slice(0, 12);
+          getChat().receive({ from, name: String(m.name ?? "Player").slice(0, 20), text: m.text.slice(0, 280), self: from === String(me) });
+        }
+        break;
+      case "chatSlow":
+        getChat().slow();
+        break;
+      case "kicked":
+        leave();
+        showStart({ message: "The host removed you from the game." });
+        break;
       case "full":
         leave();
         showStart({ message: "That world is full." });
@@ -988,6 +1071,7 @@ export function initSlither({ showStart }) {
       guest.close();
     }
     net.peers.clear();
+    net.relay = null;
     net.succession = [];
     net.status = "off";
     net.migrating = false;
@@ -1014,7 +1098,14 @@ export function initSlither({ showStart }) {
           : "Others cannot join right now: pairing needs a connection. Playing on works.";
     const people = Object.entries(world?.players ?? {})
       .filter(([, p]) => p.connected)
-      .map(([k, p]) => `<li><span class="pp-name">${escapeHtml(p.name)}${Number(k) === me ? " (you)" : ""}</span></li>`)
+      .map(([k, p]) => {
+        const kick = role === "host" && Number(k) !== me && [...net.peers.values()].some((x) => x.player === Number(k));
+        return (
+          `<li><span class="pp-name">${escapeHtml(p.name)}${Number(k) === me ? " (you)" : ""}</span>` +
+          (kick ? `<button class="chat-link danger" type="button" data-kick="${Number(k)}" aria-label="Remove ${escapeHtml(p.name)}">Remove</button>` : "") +
+          `</li>`
+        );
+      })
       .join("");
     $("worldPeople").innerHTML = people;
   }
@@ -1377,6 +1468,14 @@ export function initSlither({ showStart }) {
   boostBtn.addEventListener("pointerleave", boostOff);
 
   $("joinChip").addEventListener("click", openWorld);
+  $("worldPeople").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-kick]");
+    if (!btn) return;
+    const player = Number(btn.dataset.kick);
+    const name = world?.players[player]?.name ?? "this player";
+    if (window.confirm(`Remove ${name}?`)) kickPlayer(player);
+  });
+  window.addEventListener("uwugames:chat", () => getChat().refresh());
   $("worldLeaveBtn").addEventListener("click", () => {
     closeModal("worldModal");
     leave();

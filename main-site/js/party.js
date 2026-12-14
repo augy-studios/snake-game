@@ -33,6 +33,9 @@ import { TOOL_COOLDOWN_MS } from "./game.js";
 import { storedName, storedSkin } from "./slither-skins.js";
 import { clientKey } from "./api.js";
 import { MatchSearch, formatWait } from "./matchmaking.js";
+import { getChat } from "./chat-ui.js";
+import { createRelay } from "./chat-relay.js";
+import { chatEnabled } from "./chat-core.js";
 
 const MAX_GUESTS = 7;
 const CODE_KEY = "uwusnek.hostCode";
@@ -164,7 +167,41 @@ const hosting = {
   over: null,
   // An online match: its size and when this host started waiting.
   online: null, // { size, since }
+  relay: null, // live chat: the host's cleaning, rate limit and bans
 };
+
+// Live chat ids: "host" for the host, a short random id per guest, shown to
+// everyone as the sender's id. Never the browser's own stable id.
+const newChatId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => "abcdefghjkmnpqrstuvwxyz23456789"[b % 31]).join("");
+const HOST_CHAT_ID = "host";
+
+function chatPeopleHost() {
+  return [
+    { id: HOST_CHAT_ID, name: myName() || "Host", self: true },
+    ...guestList().map((p) => ({ id: p.cid, name: p.name, self: false })),
+  ];
+}
+
+// The chat button shows while this device is hosting or joined and connected.
+function syncChat() {
+  const chat = getChat();
+  const hostingNow = Boolean(hosting.host);
+  const joined = Boolean(joining.guest) && joining.guest.status === "connected";
+  if (!hostingNow && !joined) {
+    chat.reset();
+    return;
+  }
+  chat.configure({
+    canKick: () => Boolean(hosting.host),
+    onKick: (cid) => kickGuest(cid),
+    onSend: (text) => {
+      if (hosting.host) hosting.relay?.fromHost(HOST_CHAT_ID, text);
+      else joining.guest?.send({ type: "chat", text });
+    },
+  });
+  chat.setActive(true);
+  if (hostingNow) chat.setPeople(chatPeopleHost());
+}
 
 function guestList() {
   return [...hosting.people.values()];
@@ -172,13 +209,13 @@ function guestList() {
 
 function lobbyPeople() {
   return [
-    { name: myName() || "Host", role: hosting.hostRole, host: true },
-    ...guestList().map((p) => ({ name: p.name, role: p.role, away: performance.now() - p.heardAt > STALE_MS || !p.link })),
+    { id: HOST_CHAT_ID, name: myName() || "Host", role: hosting.hostRole, host: true },
+    ...guestList().map((p) => ({ id: p.cid, name: p.name, role: p.role, away: performance.now() - p.heardAt > STALE_MS || !p.link })),
   ];
 }
 
 function hostMessage(base, p) {
-  return { ...base, you: p.pid, mySeat: p.seat ?? null, watching: p.seat == null };
+  return { ...base, you: p.pid, me: p.cid, mySeat: p.seat ?? null, watching: p.seat == null };
 }
 
 function broadcast(force = false) {
@@ -220,7 +257,8 @@ function renderHost() {
     el.classList.toggle("active", on);
     el.setAttribute("aria-pressed", String(on));
   });
-  $("hostPeople").innerHTML = peopleHtml(lobbyPeople());
+  $("hostPeople").innerHTML = peopleHtml(lobbyPeople(), -1, { kick: true });
+  syncChat();
   const players = lobbyPeople().filter((p) => p.role === "play").length;
   $("partyStartBtn").disabled = players === 0 || h.phase === "play";
   $("partyStartBtn").textContent = h.phase === "play" ? "Playing" : "Start";
@@ -228,14 +266,32 @@ function renderHost() {
     players === 0 ? "Nobody is set to play yet." : players > MAX_SNAKES ? `${players} want to play; the first ${MAX_SNAKES} do, the rest watch.` : "";
 }
 
-function peopleHtml(list, youIndex = -1) {
+function peopleHtml(list, youIndex = -1, { kick = false } = {}) {
   return list
     .map(
       (p, i) =>
         `<li><span class="pp-name">${escapeHtml(p.name || `Player ${i + 1}`)}${p.host ? " (host)" : ""}${i === youIndex ? " (you)" : ""}</span>` +
-        `<span class="pp-role">${p.role === "play" ? "Plays" : "Watches"}${p.away ? ", away" : ""}</span></li>`
+        `<span class="pp-role">${p.role === "play" ? "Plays" : "Watches"}${p.away ? ", away" : ""}</span>` +
+        (kick && !p.host
+          ? `<button class="chat-link danger" type="button" data-kick="${escapeHtml(p.id)}" aria-label="Remove ${escapeHtml(p.name || `Player ${i + 1}`)}">Remove</button>`
+          : "") +
+        `</li>`
     )
     .join("");
+}
+
+// Host only: the guest is told, their link closed, their seat freed, and
+// their browser refused for the rest of this party.
+function kickGuest(cid) {
+  const p = guestList().find((g) => g.cid === cid);
+  if (!p || !hosting.host) return;
+  hosting.relay?.ban(p.link, p.pid);
+  hosting.relay?.forget(p.cid);
+  hosting.people.delete(p.pid);
+  if (p.link) hosting.host.dismiss(p.link, { type: "kicked" });
+  getChat().system(`${p.name} was removed`);
+  renderHost();
+  broadcast(true);
 }
 
 function setHostStatus(text) {
@@ -260,6 +316,16 @@ async function startHosting(online = null) {
     store.set(CODE_KEY, code);
   }
   hosting.online = online ? { size: online.size, since: performance.now() } : null;
+  getChat().reset();
+  hosting.relay = createRelay({
+    nameOf: (cid) => (cid === HOST_CHAT_ID ? myName() || "Host" : guestList().find((p) => p.cid === cid)?.name),
+    toOne: (cid, message) => {
+      const p = guestList().find((g) => g.cid === cid);
+      if (p?.link) hosting.host?.send(message, p.link);
+    },
+    toAll: (message) => hosting.host?.send(message),
+    show: (message) => chatEnabled() && getChat().receive({ from: message.from, name: message.name, text: message.text, self: message.from === HOST_CHAT_ID }),
+  });
   $("hostOnline").hidden = !online;
   hosting.code = code;
   hosting.phase = "lobby";
@@ -293,9 +359,14 @@ async function startHosting(online = null) {
       setHostStatus("Opening the party.");
     }
     renderHost();
+    syncChat();
   });
   host.addEventListener("join", ({ detail }) => {
     const pid = typeof detail.metadata?.pid === "string" ? detail.metadata.pid.slice(0, 16) : detail.id;
+    if (hosting.relay?.isBanned(detail.id, pid)) {
+      host.dismiss(detail.id, { type: "kicked" });
+      return;
+    }
     const name = cleanText(detail.metadata?.name, 20) || `Player ${hosting.people.size + 2}`;
     const known = hosting.people.get(pid);
     if (known) {
@@ -303,7 +374,8 @@ async function startHosting(online = null) {
       known.heardAt = performance.now();
     } else {
       const role = detail.metadata?.role === "watch" ? "watch" : "play";
-      hosting.people.set(pid, { pid, link: detail.id, name, role, seat: null, heardAt: performance.now(), cooldowns: { wall: 0, fruit: 0 } });
+      hosting.people.set(pid, { pid, cid: newChatId(), link: detail.id, name, role, seat: null, heardAt: performance.now(), cooldowns: { wall: 0, fruit: 0 } });
+      getChat().system(`${name} joined`);
     }
     renderHost();
     broadcast(true);
@@ -314,7 +386,10 @@ async function startHosting(online = null) {
       p.link = null;
       // In the lobby a guest who went is gone; mid-game they keep their seat
       // to come back to, and their snake carries on.
-      if (hosting.phase !== "play") hosting.people.delete(p.pid);
+      if (hosting.phase !== "play") {
+        hosting.people.delete(p.pid);
+        getChat().system(`${p.name} left`);
+      }
     }
     renderHost();
     broadcast(true);
@@ -381,8 +456,12 @@ function onGuestMessage(message, from) {
       });
       break;
     }
+    case "chat":
+      if (typeof message.text === "string") hosting.relay?.fromGuest(p.cid, message.text);
+      break;
     case "bye":
       // Leaving on purpose: the seat goes too.
+      getChat().system(`${p.name} left`);
       hosting.people.delete(p.pid);
       hosting.host.dropId(from);
       renderHost();
@@ -454,7 +533,9 @@ function stopHosting({ quiet = false } = {}) {
   hosting.phase = "lobby";
   hosting.over = null;
   hosting.online = null;
+  hosting.relay = null;
   $("hostOnline").hidden = true;
+  syncChat();
   wakeLock(false);
 }
 
@@ -481,6 +562,7 @@ const joining = {
   prefetchTimer: null,
   // An online match being joined: { since, retry } while it can still retry.
   online: null,
+  me: "", // this guest's live chat id, from the host
 };
 
 function setGuestStatus(text) {
@@ -611,6 +693,7 @@ function onGuestStatus(code, detail) {
   if (s !== "connecting") clearTimeout(joining.prefetchTimer);
   if (s === "connected") rememberRelay(code, !direct);
   showGuestStatus(code, detail);
+  syncChat();
 }
 
 function showGuestStatus(code, { status: s, message }) {
@@ -645,6 +728,7 @@ function onHostMessage(message) {
         clearInterval(joining.pinger);
         clearTimeout(joining.prefetchTimer);
         joining.guest = null;
+        syncChat(); // the game that takes over runs chat itself
         store.set(LAST_KEY, joining.code);
         take(guest, joining.code, message);
       }
@@ -671,6 +755,20 @@ function onHostMessage(message) {
       leave({ quiet: true });
       game.endParty();
       game.showStart({ message: "The host ended the party." });
+      break;
+    case "kicked":
+      leave({ quiet: true });
+      game.endParty();
+      game.showStart({ message: "The host removed you from the game." });
+      break;
+    case "chat":
+      if (typeof message.text === "string" && chatEnabled()) {
+        const from = cleanText(message.from, 12);
+        getChat().receive({ from, name: cleanText(message.name, 20) || "Player", text: cleanText(message.text, 140), self: from === joining.me });
+      }
+      break;
+    case "chatSlow":
+      getChat().slow();
       break;
     default:
       break;
@@ -699,9 +797,11 @@ function sanitizeResult(r) {
 function onHostState(m) {
   joining.lastState = m;
   const people = Array.isArray(m.people) ? m.people.slice(0, MAX_GUESTS + 1) : [];
-  const clean = people.map((p) => ({ name: cleanText(p?.name, 20), role: p?.role === "watch" ? "watch" : "play", host: p?.host === true, away: p?.away === true }));
+  joining.me = cleanText(m.me, 12);
+  const clean = people.map((p) => ({ id: cleanText(p?.id, 12), name: cleanText(p?.name, 20), role: p?.role === "watch" ? "watch" : "play", host: p?.host === true, away: p?.away === true }));
   const mine = guestRole();
   $("guestPeople").innerHTML = peopleHtml(clean);
+  getChat().setPeople(clean.map((p, i) => ({ id: p.id, name: p.name || `Player ${i + 1}`, self: p.id === joining.me })));
   $("guestMode").textContent = m.mode === "versus" ? "Against each other" : "Playing together";
   document.querySelectorAll("#guestRoleToggle [data-role]").forEach((el) => {
     const on = el.dataset.role === mine;
@@ -750,7 +850,9 @@ function leave({ quiet = false } = {}) {
   else guest?.close();
   forgetRelay();
   joining.gameId = 0;
+  joining.me = "";
   store.set(LAST_KEY, "");
+  syncChat();
   wakeLock(false);
 }
 
@@ -985,6 +1087,13 @@ export function initParty(controller, hooks = {}) {
     joining.guest?.send({ type: "role", role: wantedRole });
     if (joining.lastState) onHostState(joining.lastState);
   });
+  $("hostPeople").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-kick]");
+    if (!btn) return;
+    const p = guestList().find((g) => g.cid === btn.dataset.kick);
+    if (p && window.confirm(`Remove ${p.name}?`)) kickGuest(p.cid);
+  });
+  window.addEventListener("uwugames:chat", () => getChat().refresh());
   $("partyStartBtn").addEventListener("click", startPartyGame);
   $("newCodeBtn").addEventListener("click", () => {
     if (hosting.phase !== "play") restartWithFreshCode();

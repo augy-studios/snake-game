@@ -39,6 +39,7 @@ export const icons = {
   wallAcross: svg(`<rect x="3" y="9.5" width="18" height="5" rx="1.5"/><path d="M9 9.5v5M15 9.5v5"/>`),
   wallDown: svg(`<rect x="9.5" y="3" width="5" height="18" rx="1.5"/><path d="M9.5 9h5M9.5 15h5"/>`),
   fruit: svg(`<path d="M12 7.5c-4-2-8 .5-8 5.5 0 4 3 8 5.5 8 1 0 1.5-.5 2.5-.5s1.5.5 2.5.5c2.5 0 5.5-4 5.5-8 0-5-4-7.5-8-5.5Z"/><path d="M12 7.5c0-2 1-3.5 3-4.5"/>`),
+  chat: svg(`<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 4v-4h0A1.5 1.5 0 0 1 4 14.5v-9Z"/><path d="M8 9h8M8 12h5"/>`),
   link: svg(`<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>`),
 };
 

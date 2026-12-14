@@ -57,6 +57,16 @@ The specs in `docs/` are what this is built to:
    the Supabase dashboard's Data API settings. See `main-site/.env.example`.
 3. Point `snek.uwuapps.org` at the Vercel project and deploy `main-site`.
 
+## Online matches
+
+"Find a match" queues players of the same match size (2 to 4), by skill first
+and anyone after 30 seconds, then plays as a Classic party. Skill is a
+percentile from the browser's own leaderboard runs. Run
+`migrations/004_uwugames_matchmaking.sql` (shared) and
+`migrations/005_uwusnek_match_skill.sql` once, and add a Vercel Firewall rule
+for `/api/match`: rate limit by IP, 120 requests per 60 seconds, Deny. Details
+in `main-site/README.md`.
+
 ## Before every deploy
 
 1. Bump `VERSION` in `main-site/sw.js`. Without it, returning visitors keep
@@ -67,6 +77,7 @@ The specs in `docs/` are what this is built to:
 node scripts/test-rules.mjs
 node scripts/test-slither.mjs
 node scripts/test-ladders.mjs
+node scripts/test-match.mjs
 node scripts/check-sw.mjs
 node scripts/check-precache.mjs
 node scripts/check-theme.mjs

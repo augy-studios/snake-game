@@ -578,6 +578,15 @@
                     or extra fruit.
                 </p>
                 <button id="hostBtn" class="btn btn-primary pill big" type="button"><span data-icon="users"></span>Host a game</button>
+                <div id="findBox" class="party-view">
+                    <p class="modal-section-label">Or play with strangers</p>
+                    <div class="mode-toggle" id="findSizeToggle" role="group" aria-label="Match size">
+                        <button class="mode-btn" type="button" data-size="2" aria-pressed="true">2 players</button>
+                        <button class="mode-btn" type="button" data-size="3" aria-pressed="false">3 players</button>
+                        <button class="mode-btn" type="button" data-size="4" aria-pressed="false">4 players</button>
+                    </div>
+                    <button id="findBtn" class="btn btn-quiet pill" type="button"><span data-icon="users"></span>Find a match</button>
+                </div>
                 <p id="partyOrJoin" class="modal-section-label">Or join one</p>
                 <form id="joinForm" class="guess" autocomplete="off">
                     <label for="joinCode" class="visually-hidden">Party code</label>
@@ -588,7 +597,17 @@
                 <p id="partyMsg" class="mode-note" role="status" aria-live="polite"></p>
             </section>
 
+            <section id="partyFind" class="party-view" hidden>
+                <p id="findStatus" class="party-status" role="status" aria-live="polite"></p>
+                <p id="findCount" class="mode-note"></p>
+                <div class="panel-actions">
+                    <button id="findCancelBtn" class="btn btn-quiet pill" type="button">Cancel</button>
+                    <button id="findAgainBtn" class="btn btn-primary pill" type="button" hidden>Search again</button>
+                </div>
+            </section>
+
             <section id="partyHost" class="party-view" hidden>
+                <p id="hostOnline" class="saved-name" hidden>Online match</p>
                 <p class="party-code" id="hostCode" aria-label="Party code"></p>
                 <div id="hostQr" class="party-qr"></div>
                 <p class="party-link">
@@ -622,6 +641,7 @@
             </section>
 
             <section id="partyGuest" class="party-view" hidden>
+                <p id="guestOnline" class="saved-name" hidden></p>
                 <p id="guestStatus" class="party-status" role="status" aria-live="polite"></p>
                 <p id="guestRelay" class="relay-badge" hidden>Connected via relay</p>
                 <p id="guestMode" class="saved-name"></p>
@@ -634,6 +654,7 @@
                 <ul id="guestPeople" class="party-people"></ul>
                 <div class="panel-actions">
                     <button id="reconnectBtn" class="btn btn-primary pill" type="button" hidden>Reconnect</button>
+                    <button id="guestAgainBtn" class="btn btn-primary pill" type="button" hidden>Search again</button>
                     <button id="leaveBtn" class="btn btn-quiet pill" type="button">Leave</button>
                 </div>
             </section>

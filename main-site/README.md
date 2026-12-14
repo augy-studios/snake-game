@@ -30,6 +30,7 @@ and the server always agree on a game.
 | `replay.js` | Plays a replay back, with keyframes for stepping back and seeking. |
 | `game.js` | The game screen: pre-game, play, input, pause, game over, submit, sharing, replays. |
 | `render.js` | Draws the board on the canvas, in the theme's colours. |
+| `matchmaking.js` | Online matches: the search client for `POST /api/match`. |
 | `party.js`, `p2p.js` | Party games, and pairing over PeerJS: direct with STUN first, then a Cloudflare TURN relay if that fails. |
 | `qr.js` | QR encoder for the join link, from uwuPromptr, so it works offline. |
 | `api.js`, `leaderboard.js`, `settings.js` | The API client, and the leaderboard and settings windows, after MRT Station Guesser's. |
@@ -239,6 +240,33 @@ carries the encrypted traffic and sees both devices' IP addresses, never the
 game, and a relayed guest's peers see a Cloudflare address rather than the
 guest's own. The privacy policy should say so.
 
+## Online matches
+
+Find a match, in Play with others, pairs a player with strangers who are also
+searching, then plays as an ordinary Classic party over the same pairing
+(STUN, then the Cloudflare TURN relay). The searcher picks the size, 2 to 4,
+the most that play at once in a Classic party; only players who picked the
+same size are matched. The queue is shared by every uwugames app
+(`uwugames_matchmaking`) and `POST /api/match` polls it about every two
+seconds.
+
+- **Skill first, then anyone:** a player's skill is the percentile of their
+  best leaderboard score among every name's best, worked out on the server
+  from runs started by their own browser (`api/_lib/skill.js`, the
+  `uwusnek_match_skill` function). No leaderboard games means unrated, treated
+  as 0.5. Matches start within +-0.1 and widen to anyone after 30 seconds.
+- **Host:** the longest waiting player hosts, with their code and options
+  (Together or Against each other, difficulty), shown to the others. The host
+  starts when everyone is in, or after 30 seconds with at least two; with
+  nobody by then it offers to search again. Guests retry for up to 20 seconds
+  while the host registers.
+- **Migrations:** `migrations/004_uwugames_matchmaking.sql` (shared, already
+  applied) and `migrations/005_uwusnek_match_skill.sql` (run it in the
+  Supabase SQL editor; until then searches are unrated).
+- **Rate limit:** add this Vercel Firewall rule by hand. Request Path equals
+  `/api/match`, rate limit by IP, 120 requests per 60 seconds, action Deny
+  (`429`).
+
 ## Offline
 
 The page, its scripts, the font and the icons are precached, so the game plays
@@ -282,6 +310,7 @@ run can only be submitted with the key that started it.
 | `GET /api/leaderboard` | `?board=best` (default) or `total` | `board, entries`, cached 30 s |
 | `POST /api/replay/create` | `replay`, Classic's or Slither's | `id`, for the link `/r/<id>` |
 | `GET /api/replay` | `?id=<id>` | `id, kind, verified, created_at, replay`, cached a day |
+| `POST /api/match` | `action: poll` or `cancel`, `client_key`, `ticket`, `size`, `code`, `name`, `settings` | `status` waiting, matched or expired; see Online matches |
 | `POST /api/turn` | none | `iceServers, ttl`, Cloudflare TURN credentials for party pairing, `ttl` four hours |
 
 Slither replays need `migrations/002`, may be up to 1 MB, have every name

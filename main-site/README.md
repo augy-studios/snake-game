@@ -282,6 +282,9 @@ seconds.
   retrying while the broker still holds the old registration) and a guest
   rejoins it with the same retry. A reload never starts a new search, and a
   game in progress returns to the lobby.
+- **Unranked:** an online match is a party game, so it is never on the
+  leaderboard (the host runs the shared world). "Unranked" shows on Match
+  found and in the party lobby and status, in both modes and after a resume.
 - **Migrations:** `migrations/004_uwugames_matchmaking.sql` (shared, already
   applied) and `migrations/005_uwusnek_match_skill.sql` (run it in the
   Supabase SQL editor; until then searches are unrated).

@@ -66,7 +66,9 @@ percentile from the browser's own leaderboard runs. Run
 `migrations/005_uwusnek_match_skill.sql` once, and add a Vercel Firewall rule
 for `/api/match`: rate limit by IP, 120 requests per 60 seconds, Deny. Details
 in `main-site/README.md`. If a player reloads during a match, the host reopens
-the same code and the guests rejoin it as an ordinary party.
+the same code and the guests rejoin it as an ordinary party. Online matches are
+Unranked, and say so on screen: party games never go on the leaderboard, since
+the host runs the shared world.
 
 ## Live chat
 

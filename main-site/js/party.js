@@ -349,7 +349,7 @@ async function startHosting(online = null) {
   if (sameCode) loadBannedPids(bannedPids);
   else clearBannedPids(bannedPids);
   hosting.online = online ? { size: online.size, since: performance.now(), resume: online.resume === true, first: online.first ?? performance.now() } : null;
-  $("hostOnline").textContent = online?.resume ? `Reopened your online match: players can rejoin with code ${code}.` : "Online match";
+  $("hostOnline").textContent = online?.resume ? `Reopened your online match, Unranked: players can rejoin with code ${code}.` : "Online match, Unranked";
   getChat().reset();
   hosting.relay = createRelay({
     nameOf: (cid) => (cid === HOST_CHAT_ID ? myName() || "Host" : guestList().find((p) => p.cid === cid)?.name),
@@ -996,7 +996,7 @@ function onMatched(m) {
   const storage = tabStorage();
   if (storage) saveOnlineMatch(storage, { role: m.role, code: m.code, size: m.size, players: m.players, settings: m.settings, mode });
   const names = m.players.map((p, i) => p.name || `Player ${i + 1}`);
-  const summary = `Match found: ${names.join(", ")}.${optionsText(m.settings) ? ` Host's options: ${optionsText(m.settings)}.` : ""}`;
+  const summary = `Match found, Unranked (party games stay off the leaderboard): ${names.join(", ")}.${optionsText(m.settings) ? ` Host's options: ${optionsText(m.settings)}.` : ""}`;
   if (m.role === "host") {
     // The options the match was queued with are the ones hosting starts with.
     hosting.mode = m.settings.mode === "Against each other" ? "versus" : "coop";
@@ -1004,7 +1004,7 @@ function onMatched(m) {
     setHostStatus(summary);
     scheduleAutoStart();
   } else {
-    $("guestOnline").textContent = `Online match. ${summary}`;
+    $("guestOnline").textContent = `Online match, Unranked. ${summary}`;
     join(m.code, { online: { since: performance.now(), retry: null } });
   }
 }
@@ -1221,7 +1221,7 @@ function resumeOnlineMatch() {
     hosting.mode = saved.mode;
     startHosting({ code: saved.code, size: saved.size, resume: true });
   } else {
-    $("guestOnline").textContent = `Reopened your online match: rejoining code ${saved.code}.`;
+    $("guestOnline").textContent = `Reopened your online match, Unranked: rejoining code ${saved.code}.`;
     join(saved.code, { online: { since: performance.now(), retry: null } });
   }
 }

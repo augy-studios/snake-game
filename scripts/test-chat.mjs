@@ -113,10 +113,10 @@ const p2p = await import("../main-site/js/p2p.js");
 const { Host, PROTOCOL_VERSION, loadBannedPids, saveBannedPids, clearBannedPids, BANNED_PIDS_KEY } = p2p;
 const PID = "123e4567-e89b-12d3-a456-426614174000";
 const hello = (pid) => ({ type: "hello", v: PROTOCOL_VERSION, pid });
-// A guest as the game sees it: the pid in its connection metadata (which is
-// what the host reads when the link opens) and in its hello.
-const connect = (peer, pid, { meta = true, sayHello = true } = {}) => {
-  const l = new FakeLink(peer, meta ? { pid: "tab-" + peer, hid: pid } : { pid: "tab-" + peer });
+// A guest as the game sees it: the seat id in its connection metadata, the
+// hidden player id only in its hello.
+const connect = (peer, pid, { sayHello = true } = {}) => {
+  const l = new FakeLink(peer, { pid: "tab-" + peer });
   fakePeer.handlers.connection(l);
   l.handlers.open?.();
   if (sayHello) l.handlers.data?.(hello(pid));
@@ -141,15 +141,56 @@ assert.equal(host.links.size, 0);
 assert.deepEqual(again.sent, [{ type: "kicked" }]);
 assert.deepEqual(again.closed, { flush: true });
 assert.equal(messages.length, 1, "only the first guest's hello got through");
-// A guest that only sends the pid in its hello is refused at the hello.
-const late = connect("g-3", PID, { meta: false });
-assert.equal(messages.length, 1);
-assert.deepEqual(late.sent, [{ type: "kicked" }]);
+// Nothing happens for a link until its hello: no join, no seat, and a banned
+// id on a new peer id and new seat id displaces nobody.
+const quiet = connect("g-3", PID, { sayHello: false });
+assert.equal(joined.length, 1);
 assert.equal(host.links.size, 0);
-// Someone else gets in.
+assert.equal(host.pending.size, 1);
+quiet.handlers.data?.({ type: "input", dir: 1 });
+assert.equal(host.links.size, 0, "only a hello releases a held link");
+quiet.handlers.data?.(hello(PID));
+assert.deepEqual(quiet.sent, [{ type: "kicked" }]);
+assert.equal(host.pending.size, 0);
+assert.equal(joined.length, 1);
+assert.equal(messages.length, 1);
+// Someone else gets in, at the hello.
 connect("g-4", "aaaaaaaa-bbbb-cccc");
-assert.equal(joined.length, 3, "the hello-only fallback joins, then is removed at its hello; a real guest sends the id with its link");
+assert.equal(joined.length, 2);
 assert.equal(messages.length, 2);
+// The hidden id is never in the connect metadata.
+const src = (await import("node:fs")).readFileSync(new URL("../main-site/js/p2p.js", import.meta.url), "utf8");
+assert.ok(!/hid\b/.test(src), "no hid in p2p.js");
+assert.match(src, /peer\.connect\(PEER_PREFIX \+ code, \{ reliable: true, metadata \}\)/);
+// A link that sends no hello is dropped after 10 s.
+{
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const timers = [];
+  globalThis.setTimeout = (fn, ms) => (timers.push({ fn, ms }), timers.length);
+  globalThis.clearTimeout = (id) => {
+    if (timers[id - 1]) timers[id - 1].fn = null;
+  };
+  const hostT = new Host({ maxGuests: 7, bannedPids: new Set() });
+  await hostT.start("ABCDEF");
+  const mute = new FakeLink("g-mute", { pid: "tab-mute" });
+  fakePeer.handlers.connection(mute);
+  mute.handlers.open?.();
+  const t = timers.find((x) => x.ms === p2p.HELLO_WAIT_MS && x.fn);
+  assert.ok(t, "a 10 s timer is set for a held link");
+  assert.equal(p2p.HELLO_WAIT_MS, 10000);
+  t.fn();
+  assert.ok(mute.closed, "the silent link is closed");
+  assert.equal(hostT.pending.size, 0);
+  // Stopping the host closes held links.
+  const held = new FakeLink("g-held", { pid: "tab-held" });
+  fakePeer.handlers.connection(held);
+  hostT.close();
+  assert.ok(held.closed);
+  assert.equal(hostT.pending.size, 0);
+  globalThis.setTimeout = realSet;
+  globalThis.clearTimeout = realClear;
+}
 // Bans survive a host reload on the same code.
 const tab = fakeStorage();
 saveBannedPids(bans, tab);

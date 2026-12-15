@@ -250,8 +250,10 @@ cleans it (`cleanChat`), limits each sender to 3 messages per 5 seconds (a
 `{type:"chat", from, name, text}` to everyone including the sender; the name is
 the host's own record, never the message's. `kicked` tells a removed guest; the
 host closes its link, frees its seat and refuses its browser id for the rest of
-the session. Nothing is stored or sent to a server. Older builds ignore the
-new message types, so `PROTOCOL_VERSION` is unchanged. Settings has the
+the session. The browser id travels only in the guest's hello (never in the
+connect metadata, which the pairing server sees); the host holds a new link
+until its hello passes the ban check, and drops one with no hello in 10
+seconds, so `PROTOCOL_VERSION` is 3. Nothing is stored or sent to a server. Settings has the
 device-wide switch (`uwugames.chatOff`). Slither keeps chat through a host
 move, but a removed player's ban lasts only while that device hosts.
 

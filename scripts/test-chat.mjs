@@ -191,6 +191,35 @@ assert.match(src, /peer\.connect\(PEER_PREFIX \+ code, \{ reliable: true, metada
   globalThis.setTimeout = realSet;
   globalThis.clearTimeout = realClear;
 }
+// A full game: a third device never displaces the seated guest, and the same
+// seat key on a new link (a reload) replaces its old one.
+{
+  const solo = new Host({ maxGuests: 1, bannedPids: new Set() });
+  await solo.start("ABCDEF");
+  const seatedLeft = [];
+  solo.addEventListener("leave", (e) => seatedLeft.push(e.detail.id));
+  const asLink = (peer, seat, pid) => {
+    const l = new FakeLink(peer, { pid: seat });
+    fakePeer.handlers.connection(l);
+    l.handlers.open?.();
+    l.handlers.data?.(hello(pid));
+    return l;
+  };
+  const seated = asLink("s-1", "seat-one", "aaaaaaaa-1111-2222");
+  assert.equal(solo.links.size, 1);
+  const third = asLink("s-2", "seat-two", "bbbbbbbb-3333-4444");
+  assert.deepEqual(third.sent, [{ type: "full" }]);
+  assert.deepEqual(third.closed, { flush: true });
+  assert.ok(solo.links.has("s-1") && !seated.closed, "the seated guest is not disturbed");
+  const noKey = new FakeLink("s-3", {});
+  fakePeer.handlers.connection(noKey);
+  noKey.handlers.open?.();
+  noKey.handlers.data?.(hello("cccccccc-5555-6666"));
+  assert.deepEqual(noKey.sent, [{ type: "full" }], "no seat key counts as another player");
+  const back = asLink("s-4", "seat-one", "aaaaaaaa-1111-2222");
+  assert.ok(solo.links.has("s-4") && !solo.links.has("s-1"), "the same guest on a new link takes its seat back");
+  assert.ok(seated.closed && !back.closed);
+}
 // Bans survive a host reload on the same code.
 const tab = fakeStorage();
 saveBannedPids(bans, tab);

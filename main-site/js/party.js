@@ -51,6 +51,11 @@ const PID_KEY = "uwusnek.partyId";
 const BEAT_MS = 50;
 const STALE_MS = 2500;
 const PING_MS = 1000;
+// A guest that loses the host keeps trying the same code for this long, after
+// 1.5s, 3s, then every 5s. No state for HOST_STALE_MS counts as a lost host.
+const REJOIN_WINDOW_MS = 120000;
+const REJOIN_DELAYS = [1500, 3000, 5000];
+const HOST_STALE_MS = 6000;
 // Relay credentials are fetched ahead while a direct attempt is this slow.
 const PREFETCH_AFTER_MS = 5000;
 // Online matches: how long a matched host waits for the others, and how long
@@ -616,13 +621,17 @@ const joining = {
   // An online match being joined: { since, retry } while it can still retry.
   online: null,
   me: "", // this guest's live chat id, from the host
+  rejoin: null, // { since, n, timer } while the host is being retried
+  recovering: false, // the party window was opened to show a rejoin
 };
 
 function setGuestStatus(text) {
   $("guestStatus").textContent = text;
 }
 
-async function join(input, { forceRelay = false, online = null } = {}) {
+async function join(input, { forceRelay = false, online = null, rejoining = false } = {}) {
+  clearTimeout(joining.rejoin?.timer);
+  if (!rejoining) joining.rejoin = null;
   const code = normaliseCode(input);
   if (!isValidCode(code)) {
     $("partyMsg").textContent = `A code is ${CODE_LENGTH} characters.`;
@@ -645,9 +654,13 @@ async function join(input, { forceRelay = false, online = null } = {}) {
     guest.send({ type: "ping" });
     // The host's snapshots are the heartbeat. Measured in time, so an
     // ordinary wifi stall does not trip it.
-    if (guest.status === "connected" && joining.heardAt && performance.now() - joining.heardAt > STALE_MS) {
-      setGuestStatus("The connection looks stale. It may come back, or Reconnect.");
-      $("reconnectBtn").hidden = false;
+    if (guest.status === "connected" && !guest.halted && joining.heardAt) {
+      const quiet = performance.now() - joining.heardAt;
+      if (quiet > HOST_STALE_MS) startRejoin(guest);
+      else if (quiet > STALE_MS) {
+        setGuestStatus("The connection looks stale. It may come back, or Reconnect.");
+        $("reconnectBtn").hidden = false;
+      }
     }
   }, PING_MS);
 
@@ -676,7 +689,8 @@ async function attempt(code, mode) {
     if (turn !== joining.attempt) return; // left, or joined again, meanwhile
     if (!iceServers) {
       // Relay unavailable for whatever reason: say what the STUN-only build says.
-      showGuestStatus(code, { status: "unreachable" });
+      if (joining.rejoin) nextRejoin();
+      else showGuestStatus(code, { status: "unreachable" });
       return;
     }
   }
@@ -684,7 +698,7 @@ async function attempt(code, mode) {
   const guest = new Guest();
   joining.guest = guest;
   guest.addEventListener("status", ({ detail }) => {
-    if (joining.guest === guest) onGuestStatus(code, detail);
+    if (joining.guest === guest && !guest.halted) onGuestStatus(code, detail);
   });
   guest.addEventListener("message", ({ detail: { message } }) => {
     if (joining.guest === guest) onHostMessage(message);
@@ -701,7 +715,8 @@ async function attempt(code, mode) {
     );
   } catch {
     if (joining.guest === guest) {
-      if (joining.online) matchFailed("Could not load pairing. Check your connection.");
+      if (joining.rejoin) nextRejoin();
+      else if (joining.online) matchFailed("Could not load pairing. Check your connection.");
       else setGuestStatus("Could not load pairing. Check your connection.");
     }
   }
@@ -710,6 +725,20 @@ async function attempt(code, mode) {
 function onGuestStatus(code, detail) {
   const s = detail.status;
   const direct = joining.mode === "direct";
+
+  if (s === "connected") {
+    joining.rejoin = null;
+    joining.heardAt = performance.now();
+  }
+  // Rejoining: a host that is not there yet has not re-registered, so keep trying.
+  if (joining.rejoin && (s === "error" || (s === "unreachable" && !direct))) {
+    nextRejoin();
+    return;
+  }
+  if (s === "dropped") {
+    startRejoin(joining.guest);
+    return;
+  }
 
   // An online match's host may still be registering with the broker: try
   // again every couple of seconds for a while before giving up.
@@ -755,6 +784,11 @@ function showGuestStatus(code, { status: s, message }) {
     matchFailed(s === "error" ? message : "Could not reach the other players.");
     return;
   }
+  if (joining.rejoin && s !== "connected") {
+    $("reconnectBtn").hidden = true;
+    setGuestStatus("Host disconnected. Reconnecting.");
+    return;
+  }
   $("reconnectBtn").hidden = !(s === "dropped" || s === "unreachable" || s === "error");
   $("guestRelay").hidden = !(s === "connected" && relay);
   if (s === "connecting") setGuestStatus(relay ? "Trying another route…" : "Connecting.");
@@ -768,6 +802,51 @@ function showGuestStatus(code, { status: s, message }) {
       "Could not reach the host. Try joining the same wifi, or turn on a hotspot on one and join it from the other. Check the code is still the one on screen."
     );
   } else if (s === "error") setGuestStatus(message);
+}
+
+// The host is gone (reloading, dropped or silent): hang up and retry the
+// same code with backoff for a couple of minutes.
+function startRejoin(guest) {
+  if (!guest || joining.guest !== guest || guest.halted) return;
+  if (!joining.rejoin) joining.rejoin = { since: performance.now(), n: 0, timer: null };
+  joining.guest = null;
+  guest.close();
+  if (game.session?.kind === "remote" && !joining.recovering) {
+    // The party window is closed in a game: open it so the status shows.
+    joining.recovering = true;
+    showView("guest");
+    openModal("partyModal");
+  }
+  setGuestStatus("Host disconnected. Reconnecting.");
+  $("reconnectBtn").hidden = true;
+  nextRejoin();
+}
+
+function nextRejoin() {
+  const r = joining.rejoin;
+  if (!r) return;
+  clearTimeout(r.timer);
+  if (performance.now() - r.since > REJOIN_WINDOW_MS) {
+    joining.rejoin = null;
+    if (joining.online) matchFailed("Lost the connection to the host.");
+    else {
+      setGuestStatus("Could not reach the host. Check the code and try again.");
+      $("reconnectBtn").hidden = false;
+    }
+    return;
+  }
+  const delay = REJOIN_DELAYS[Math.min(r.n, REJOIN_DELAYS.length - 1)];
+  r.n += 1;
+  r.timer = setTimeout(() => joining.rejoin === r && join(joining.code, { online: joining.online, rejoining: true }), delay);
+}
+
+// A refusal from the host is not to be retried.
+function haltGuest() {
+  const guest = joining.guest;
+  if (!guest) return;
+  guest.halted = true;
+  clearTimeout(joining.rejoin?.timer);
+  joining.rejoin = null;
 }
 
 function onHostMessage(message) {
@@ -799,10 +878,15 @@ function onHostMessage(message) {
       game.placeRefused(message.kind === "fruit" ? "fruit" : "wall");
       break;
     case "full":
-      setGuestStatus("This party is full.");
+      haltGuest();
+      setGuestStatus("This game is full.");
       break;
     case "reload":
+      haltGuest();
       setGuestStatus("The host is on a newer version. Reload this page to join.");
+      break;
+    case "host-reload":
+      startRejoin(joining.guest);
       break;
     case "closed":
       leave({ quiet: true });
@@ -849,6 +933,11 @@ function sanitizeResult(r) {
 
 function onHostState(m) {
   joining.lastState = m;
+  if (joining.recovering) {
+    // Back after a rejoin: the game window again, unless the host is in the lobby.
+    joining.recovering = false;
+    if (m.phase === "play" && m.view) closeModal("partyModal");
+  }
   const people = Array.isArray(m.people) ? m.people.slice(0, MAX_GUESTS + 1) : [];
   joining.me = cleanText(m.me, 12);
   const clean = people.map((p) => ({ id: cleanText(p?.id, 12), name: cleanText(p?.name, 20), role: p?.role === "watch" ? "watch" : "play", host: p?.host === true, away: p?.away === true }));
@@ -890,6 +979,9 @@ function guestRole() {
 }
 
 function leave({ quiet = false } = {}) {
+  clearTimeout(joining.rejoin?.timer);
+  joining.rejoin = null;
+  joining.recovering = false;
   clearTimeout(joining.online?.retry);
   joining.online = null;
   $("guestOnline").hidden = true;
@@ -1151,6 +1243,10 @@ export function initParty(controller, hooks = {}) {
     if (p && window.confirm(`Remove ${p.name}?`)) kickGuest(p.cid);
   });
   window.addEventListener("uwugames:chat", () => getChat().refresh());
+  // The page is going away: tell the guests, so they rejoin the reopened code.
+  window.addEventListener("pagehide", () => {
+    if (hosting.host) hosting.host.send({ type: "host-reload" });
+  });
   $("partyStartBtn").addEventListener("click", startPartyGame);
   $("newCodeBtn").addEventListener("click", () => {
     if (hosting.phase !== "play") restartWithFreshCode();

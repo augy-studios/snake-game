@@ -47,6 +47,10 @@ import { chatEnabled } from "./chat-core.js";
 import { planAutoplay } from "./slither-autoplay.js";
 
 const MAX_JOINERS = 12;
+// A guest that cannot reach the host retries for this long, after 1.5s, 3s,
+// then every 5s.
+const REJOIN_WINDOW_MS = 120000;
+const REJOIN_DELAYS = [1500, 3000, 5000];
 const BEST_KEY = "uwusnek.slitherBest";
 const PID_KEY = "uwusnek.partyId";
 const SPEED_KEY = "uwusnek.replaySpeed";
@@ -1032,6 +1036,7 @@ export function initSlither({ showStart }) {
   }
 
   let reconnects = 0;
+  let reconnectSince = 0;
   async function becomeGuestOf(code) {
     if (!active) return;
     const guest = new Guest();
@@ -1045,13 +1050,21 @@ export function initSlither({ showStart }) {
       if (net.guest !== guest) return;
       if (detail.status === "connected") {
         reconnects = 0;
+        reconnectSince = 0;
         net.migrating = false;
         net.status = "open";
       } else if (detail.status === "dropped") {
         hostLost();
       } else if (detail.status === "unreachable" || detail.status === "error") {
-        if (++reconnects < 15) setTimeout(() => net.guest === guest && becomeGuestOf(code), 2000);
-        else {
+        // A host that is not registered yet is not fatal: keep trying.
+        reconnectSince ||= performance.now();
+        if (performance.now() - reconnectSince < REJOIN_WINDOW_MS) {
+          setNote("Reconnecting to the world.");
+          const delay = REJOIN_DELAYS[Math.min(reconnects++, REJOIN_DELAYS.length - 1)];
+          setTimeout(() => net.guest === guest && becomeGuestOf(code), delay);
+        } else {
+          reconnectSince = 0;
+          reconnects = 0;
           leave();
           showStart({ message: "The world ended when its host left." });
         }
@@ -1570,6 +1583,10 @@ export function initSlither({ showStart }) {
   });
   $("continueBtn").addEventListener("click", () => active && setPaused(false));
 
+  // The page is going away: the joiners take the world over at once.
+  window.addEventListener("pagehide", () => {
+    if (active && role === "host" && guestsConnected() > 0) handOver();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!active) return;
     if (document.visibilityState === "hidden") {

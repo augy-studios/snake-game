@@ -43,7 +43,11 @@ const NEXT_MS = 330; // after a move, before the next turn
 const OVER_DELAY_MS = 1000;
 const BEAT_MS = 1500; // the host's copy of the game, to everyone
 const MAX_GUESTS = 6; // links held at once, so latecomers can be told why not
-const RECONNECTS = 8;
+// A guest that loses the host keeps trying the same code for this long, after
+// 1.5s, 3s, then every 5s. No message for HOST_STALE_MS counts as a lost host.
+const REJOIN_WINDOW_MS = 120000;
+const REJOIN_DELAYS = [1500, 3000, 5000];
+const HOST_STALE_MS = 6000;
 const TAP_PX = 14;
 const TRIPLE_TAP_MS = 400;
 
@@ -885,8 +889,15 @@ export function initLadders({ showStart }) {
     net.status = "open";
     net.seats = [];
     net.reconnects = 0;
+    net.lostSince = 0;
+    net.heardAt = performance.now();
     mySeat = -1;
     attachGuest(guest);
+    // The host sends something every beat: silence means it is gone.
+    clearInterval(net.beat);
+    net.beat = setInterval(() => {
+      if (net.role === "guest" && net.guest?.status === "connected" && performance.now() - net.heardAt > HOST_STALE_MS) hostLost();
+    }, 1000);
     closeModal("partyModal");
     document.body.classList.add("ladders");
     $("startOverlay").classList.add("hidden");
@@ -905,6 +916,8 @@ export function initLadders({ showStart }) {
       if (net.guest !== guest) return;
       if (detail.status === "connected") {
         net.reconnects = 0;
+        net.lostSince = 0;
+        net.heardAt = performance.now();
         net.status = "open";
         renderLobby();
       } else if (["dropped", "unreachable", "error"].includes(detail.status)) {
@@ -920,10 +933,12 @@ export function initLadders({ showStart }) {
     net.guest = null;
     guest?.close();
     if (net.role !== "guest") return;
-    if (net.reconnects >= RECONNECTS) {
+    net.lostSince ||= performance.now();
+    if (performance.now() - net.lostSince > REJOIN_WINDOW_MS) {
       leave("Lost the connection to the host.");
       return;
     }
+    const delay = REJOIN_DELAYS[Math.min(net.reconnects, REJOIN_DELAYS.length - 1)];
     net.reconnects += 1;
     net.status = "connecting";
     if (active) setStatus("Reconnecting to the host…");
@@ -941,11 +956,15 @@ export function initLadders({ showStart }) {
       } catch {
         hostLost();
       }
-    }, 2000);
+    }, delay);
   }
 
   function onHostMessage(m) {
+    net.heardAt = performance.now();
     switch (m.type) {
+      case "host-reload":
+        hostLost();
+        break;
       case "edition":
         if (m.rules !== RULES_VERSION) leave("That game is on a different version. Reload this page.");
         break;
@@ -1273,6 +1292,10 @@ export function initLadders({ showStart }) {
   });
   window.addEventListener("uwugames:chat", () => getChat().refresh());
   window.addEventListener("keydown", onKeyDown);
+  // The page is going away: tell the guests, so they rejoin the reopened code.
+  window.addEventListener("pagehide", () => {
+    if (net.role === "host") net.host?.send({ type: "host-reload" });
+  });
   $("brand").addEventListener("pointerdown", onBrandTap);
 
   $("pauseBtn").addEventListener("click", () => active && setPaused(!paused));

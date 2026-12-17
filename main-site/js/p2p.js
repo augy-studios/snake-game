@@ -364,10 +364,9 @@ export class Host extends Connection {
     if (seat) {
       for (const old of [...this.links.values()]) if (old.metadata?.pid === seat) this.drop(old);
     }
-    if (this.maxGuests === 1) {
-      // The newcomer replaces the incumbent.
-      for (const old of [...this.links.values()]) this.drop(old);
-    } else if (this.links.size >= this.maxGuests) {
+    // Only the same seat key (above) replaces a link. Anyone else over the cap,
+    // with or without a key, is told the game is full and disturbs nobody.
+    if (this.links.size >= this.maxGuests) {
       link.send({ type: "full" });
       link.close({ flush: true });
       return;

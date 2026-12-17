@@ -168,9 +168,11 @@ export function formatWait(ms) {
 export const RESUME_KEY = "uwusnek.onlineMatch";
 export const RESUME_MAX_AGE_MS = 15 * 60 * 1000;
 
-export function saveOnlineMatch(storage, { role, code, size, players = [], settings = {}, mode = "coop" }, now = Date.now()) {
+// `party`: an ordinary hosted party kept for a reload, not a matched game.
+// `edition`: "ladders" for a Snakes & Ladders lobby, which that game reopens.
+export function saveOnlineMatch(storage, { role, code, size, players = [], settings = {}, mode = "coop", party = false, edition = "" }, now = Date.now()) {
   try {
-    storage.setItem(RESUME_KEY, JSON.stringify({ role, code, size, players, settings, mode, at: now }));
+    storage.setItem(RESUME_KEY, JSON.stringify({ role, code, size, players, settings, mode, party: party === true, edition, at: now }));
   } catch {
     // Storage blocked: a reload simply does not reopen it.
   }
@@ -218,6 +220,8 @@ export function loadOnlineMatch(storage, now = Date.now()) {
     code: m.code,
     size: m.size,
     mode: m.mode === "versus" ? "versus" : "coop",
+    party: m.party === true,
+    edition: m.edition === "ladders" ? "ladders" : "",
     players: Array.isArray(m.players) ? m.players.slice(0, 16).map((p) => ({ name: String(p?.name ?? "").slice(0, 40), host: p?.host === true })) : [],
     settings: m.settings && typeof m.settings === "object" && !Array.isArray(m.settings) ? m.settings : {},
     at: m.at,

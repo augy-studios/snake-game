@@ -23,6 +23,7 @@
 // seen, and in the theme's colours.
 
 import { Guest, Host, PROTOCOL_VERSION, forgetRelay, generateCode, rejoinOptions } from "./p2p.js";
+import { clearOnlineMatch, loadOnlineMatch, saveOnlineMatch } from "./matchmaking.js";
 import { qrToSvg } from "./qr.js";
 import { LAST, MAX_PLAYERS, RULES_VERSION, newGame, playTurn, restoreGame, rollDie, snapshotGame, standings } from "./ladders-rules.js";
 import { drawLaddersBoard, forgetBoard, readBoardTheme, snakePoint, spotOf } from "./ladders-render.js";
@@ -696,7 +697,35 @@ export function initLadders({ showStart }) {
     });
   }
 
-  function openLobby() {
+  // Keeps a lobby with someone in it for a reload (see resume).
+  function keepForReload() {
+    if (net.role !== "host" || !net.lobby || !net.code) return;
+    if (!net.seats.some((s) => s.kind === "guest") && !net.links.size) return;
+    try {
+      saveOnlineMatch(sessionStorage, { role: "host", code: net.code, size: net.size, party: true, edition: "ladders" });
+    } catch {
+      // Storage blocked: a reload does not reopen the lobby.
+    }
+  }
+
+  // After a reload: the lobby again under the same code, so waiting guests rejoin.
+  function resume() {
+    if (/^\/(join|r)(\/|$)/.test(location.pathname) || /[?&]watch\b/.test(location.search)) return false;
+    let saved = null;
+    try {
+      saved = loadOnlineMatch(sessionStorage);
+    } catch {
+      saved = null;
+    }
+    if (!saved || saved.edition !== "ladders" || saved.role !== "host") return false;
+    setup = cleanSetup({ ...setup, players: saved.size });
+    openLobby(saved.code);
+    net.note = `Reopened your game. Players can rejoin with code ${saved.code}.`;
+    renderLobby();
+    return true;
+  }
+
+  function openLobby(code = null) {
     stopNet();
     net.role = "host";
     net.lobby = true;
@@ -710,13 +739,14 @@ export function initLadders({ showStart }) {
     loadNames();
     syncView();
     renderLobby();
-    startHosting(generateCode());
+    startHosting(code ?? generateCode(), false, code ? performance.now() : null);
     $("lLobbyStart").focus();
   }
 
   const bans = { code: null, pids: new Set() };
 
-  async function startHosting(code, triedFresh = false) {
+  // `first`: set when reopening a code after a reload, so a taken id is retried.
+  async function startHosting(code, triedFresh = false, first = null) {
     net.code = code;
     net.status = "connecting";
     net.error = "";
@@ -738,10 +768,18 @@ export function initLadders({ showStart }) {
     });
     host.addEventListener("status", ({ detail }) => {
       if (net.host !== host) return;
+      if (detail.taken && first !== null && performance.now() - first < 20000) {
+        // The broker may still hold the old page's id: the same code, again.
+        net.host = null;
+        host.close();
+        net.retry = setTimeout(() => net.role === "host" && !net.host && startHosting(code, false, first), 2000);
+        return;
+      }
       if (detail.taken && !triedFresh) {
         // The broker still holds that code: a fresh one, once.
         net.host = null;
         host.close();
+        net.note = "";
         startHosting(generateCode(), true);
         return;
       }
@@ -1071,6 +1109,13 @@ export function initLadders({ showStart }) {
 
   // Hosting or joined: everyone told, links closed.
   function stopNet() {
+    net.note = "";
+    try {
+      const saved = loadOnlineMatch(sessionStorage);
+      if (saved?.edition === "ladders") clearOnlineMatch(sessionStorage);
+    } catch {
+      // Nothing kept.
+    }
     clearInterval(net.beat);
     clearTimeout(net.retry);
     if (net.host) {
@@ -1102,7 +1147,7 @@ export function initLadders({ showStart }) {
     syncChat();
     if (!net.lobby) return;
     const hosting = net.role === "host";
-    $("lLobbyTitle").textContent = hosting ? "Waiting for players" : "Waiting for the host to start";
+    $("lLobbyTitle").textContent = hosting ? net.note || "Waiting for players" : "Waiting for the host to start";
     $("lLobbyInvite").hidden = !hosting;
     $("lLobbyStart").classList.toggle("hidden", !hosting);
     $("lLobbyLeaveLabel").textContent = hosting ? "Cancel" : "Leave";
@@ -1294,7 +1339,9 @@ export function initLadders({ showStart }) {
   window.addEventListener("keydown", onKeyDown);
   // The page is going away: tell the guests, so they rejoin the reopened code.
   window.addEventListener("pagehide", () => {
-    if (net.role === "host") net.host?.send({ type: "host-reload" });
+    if (net.role !== "host") return;
+    keepForReload();
+    net.host?.send({ type: "host-reload" });
   });
   $("brand").addEventListener("pointerdown", onBrandTap);
 
@@ -1330,6 +1377,7 @@ export function initLadders({ showStart }) {
 
   return {
     play,
+    resume,
     joinWith,
     close,
     pause: () => setPaused(true),

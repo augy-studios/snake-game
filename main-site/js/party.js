@@ -344,6 +344,7 @@ async function startHosting(online = null) {
   if (online) {
     code = online.code;
     sameCode = online.resume === true;
+    if (online.party) store.set(CODE_KEY, code);
   } else {
     const stored = store.get(CODE_KEY);
     sameCode = isValidCode(stored);
@@ -353,8 +354,12 @@ async function startHosting(online = null) {
   // The same code again after a reload keeps the bans; a new one starts clean.
   if (sameCode) loadBannedPids(bannedPids);
   else clearBannedPids(bannedPids);
-  hosting.online = online ? { size: online.size, since: performance.now(), resume: online.resume === true, first: online.first ?? performance.now() } : null;
-  $("hostOnline").textContent = online?.resume ? `Reopened your online match, Unranked: players can rejoin with code ${code}.` : "Online match, Unranked";
+  hosting.online = online ? { size: online.size, since: performance.now(), resume: online.resume === true, first: online.first ?? performance.now(), party: online.party === true } : null;
+  $("hostOnline").textContent = online?.party
+    ? `Reopened your game. Players can rejoin with code ${code}.`
+    : online?.resume
+      ? `Reopened your online match, Unranked: players can rejoin with code ${code}.`
+      : "Online match, Unranked";
   getChat().reset();
   hosting.relay = createRelay({
     nameOf: (cid) => (cid === HOST_CHAT_ID ? myName() || "Host" : guestList().find((p) => p.cid === cid)?.name),
@@ -383,12 +388,12 @@ async function startHosting(online = null) {
         hosting.host = null;
         host.close();
         setTimeout(() => {
-          if (!hosting.host) startHosting({ code, size: again.size, resume: true, first: again.first });
+          if (!hosting.host) startHosting({ code, size: again.size, resume: true, first: again.first, party: again.party });
         }, RESUME_HOST_RETRY_MS);
         return;
       }
     }
-    if (detail.taken && hosting.online) {
+    if (detail.taken && hosting.online && !hosting.online.party) {
       // The match's code is taken: others are already on their way to it.
       matchFailed("That match could not start.");
       return;
@@ -1245,7 +1250,13 @@ export function initParty(controller, hooks = {}) {
   window.addEventListener("uwugames:chat", () => getChat().refresh());
   // The page is going away: tell the guests, so they rejoin the reopened code.
   window.addEventListener("pagehide", () => {
-    if (hosting.host) hosting.host.send({ type: "host-reload" });
+    if (!hosting.host) return;
+    // An ordinary party with someone in it or a game on: kept for the reload.
+    const storage = tabStorage();
+    if (storage && !hosting.online && (hosting.phase === "play" || guestList().some((p) => p.link))) {
+      saveOnlineMatch(storage, { role: "host", code: hosting.code, size: 2, mode: hosting.mode, party: true });
+    }
+    hosting.host.send({ type: "host-reload" });
   });
   $("partyStartBtn").addEventListener("click", startPartyGame);
   $("newCodeBtn").addEventListener("click", () => {
@@ -1311,11 +1322,11 @@ function resumeOnlineMatch() {
   if (/^\/(join|r)(\/|$)/.test(location.pathname)) return;
   const storage = tabStorage();
   const saved = storage ? loadOnlineMatch(storage) : null;
-  if (!saved) return;
+  if (!saved || saved.edition) return;
   openParty();
   if (saved.role === "host") {
     hosting.mode = saved.mode;
-    startHosting({ code: saved.code, size: saved.size, resume: true });
+    startHosting({ code: saved.code, size: saved.size, resume: true, party: saved.party });
   } else {
     $("guestOnline").textContent = `Reopened your online match, Unranked: rejoining code ${saved.code}.`;
     join(saved.code, { online: { since: performance.now(), retry: null } });

@@ -273,6 +273,7 @@ function boot() {
   });
   wireModals(game, slither, ladders);
   openLink(game, slither);
+  ladders.resume();
   initUpdateBar();
 }
 

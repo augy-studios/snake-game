@@ -77,6 +77,15 @@ saveOnlineMatch(store, { ...match, role: "guest" }, 5);
 assert.equal(loadOnlineMatch(store, 6).role, "guest");
 clearOnlineMatch(store);
 assert.equal(loadOnlineMatch(store, 6), null);
+// An ordinary party and a ladders lobby keep their marks.
+saveOnlineMatch(store, { ...match, party: true }, 5);
+assert.equal(loadOnlineMatch(store, 6).party, true);
+saveOnlineMatch(store, { ...match, party: true, edition: "ladders" }, 5);
+assert.equal(loadOnlineMatch(store, 6).edition, "ladders");
+saveOnlineMatch(store, match, 5);
+assert.equal(loadOnlineMatch(store, 6).party, false);
+assert.equal(loadOnlineMatch(store, 6).edition, "");
+clearOnlineMatch(store);
 // Blocked storage never throws.
 const blocked = { getItem() { throw new Error("x"); }, setItem() { throw new Error("x"); }, removeItem() { throw new Error("x"); } };
 saveOnlineMatch(blocked, match);

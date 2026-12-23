@@ -13,6 +13,7 @@ functions.
 | `api/` | The leaderboard, replay and TURN credentials API, below. Vercel does not route `api/_lib/`. |
 | `css/` | `theme.css` is the uwuapps theme system verbatim; `style.css` is this app's layout. |
 | `js/` | ES modules, below. Every file must be in `PRECACHE` in `sw.js`. |
+| `css/liquid-glass.css` | The liquid glass styles, unchanged from the spec. |
 | `fonts/` | Jua, self-hosted, with its licence. |
 | `images/` | Manifest screenshots. |
 
@@ -42,7 +43,20 @@ and the server always agree on a game.
 | `slither-render.js` | Draws a Slither world, in high or low quality. |
 | `slither-game.js` | Slither on screen: steering, boosting, hosting and joining, host migration, dying, replays, the skin builder. |
 | `slither-autoplay.js` | Autoplay's steering in Slither: plans headings ahead, cuts snakes off, seeks dead snakes' dots. Inputs only, never part of the world. |
+| `glass.js`, `liquid-glass.js`, `glass-page.js` | Liquid glass, below. |
 | `wordfilter.js` | The word filter, shared by the leaderboard API and Slither's names. |
+
+## Liquid glass
+
+The buttons, tray, join chip, hints, docks, replay bar, panels, windows, chat
+and update bar are liquid glass, to `docs/liquid-glass-spec.md` at the repo
+root: they bend the page behind them in Chromium, and are frosted with lit
+edges elsewhere. While Slither's world fills the screen and no window is up,
+its controls are drawn over that canvas instead, which bends it in every
+browser with WebGL2. `js/liquid-glass.js`, `js/glass-page.js` and
+`css/liquid-glass.css` are copied from the spec unchanged; `js/glass.js` says
+what is glass here. Low quality graphics in Settings brings back the plain
+frosted glass.
 
 ## The game
 

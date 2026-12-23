@@ -1513,3 +1513,34 @@ body:not(.ladders) #pauseOverlay .ladders-only { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .chat-btn, .chat-panel { transition: none; }
 }
+
+/* ---- liquid glass (js/glass.js) ---- */
+.overlay .modal,
+.modal-backdrop .modal { --lens-tint-large: color-mix(in srgb, var(--bg) 82%, transparent); }
+.tool-dock,
+.ladders-dock,
+.replay-bar,
+.stage-note,
+.chat-btn,
+.chat-panel { --lens-tint: var(--glass-read); --lens-tint-large: var(--glass-read); }
+.boost-btn.on { --lens-tint: color-mix(in srgb, var(--brand) 75%, transparent); }
+.hud-right .glass-btn,
+.tray-tab,
+.join-chip,
+.boost-btn { --lg-tint: color-mix(in srgb, var(--bg) 58%, transparent); --lg-frost: 6; }
+.boost-btn.on { --lg-tint: color-mix(in srgb, var(--brand) 75%, transparent); }
+.slither-note { --lg-tint: color-mix(in srgb, var(--bg) 74%, transparent); --lg-frost: 8; }
+
+/* The backdrop only dims, so the panel's glass can see the game. */
+.liquid-glass :is(.overlay, .modal-backdrop) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 0.2s ease, visibility 0s linear 0s, padding-right var(--tray-time) var(--tray-ease);
+}
+.liquid-glass :is(.overlay, .modal-backdrop).hidden {
+  opacity: 1;
+  background-color: transparent;
+  transition: background-color 0.18s ease, visibility 0s linear 0.18s;
+}
+.join-chip { --lg-tint: color-mix(in srgb, var(--bg) 76%, transparent); --lens-tint: color-mix(in srgb, var(--bg) 76%, transparent); }
+:root:not([data-mode="dark"]) :is(.overlay, .modal-backdrop) .modal { --lens-tint-large: color-mix(in srgb, var(--bg) 88%, transparent); }

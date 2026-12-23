@@ -45,6 +45,7 @@ The specs in `docs/` are what this is built to:
 | `docs/uwuapps-theme.md`, `docs/uwuapps-retrofit-time-mode.md` | The uwuapps theme system, with time-based mode |
 | `docs/update-bar-spec.md` | The update prompt bar |
 | `docs/edge-tray-spec.md` | The menu tray on the right edge |
+| `docs/liquid-glass-spec.md` | The liquid glass on bars, buttons and panels |
 | `docs/STUN-p2p-spec.md` | Party games' peer to peer pairing (the direct STUN path) |
 | `docs/CFTURN-p2p-spec.md` | Cloudflare TURN relay fallback for party pairing |
 

@@ -45,6 +45,7 @@ import { getChat } from "./chat-ui.js";
 import { createRelay } from "./chat-relay.js";
 import { chatEnabled } from "./chat-core.js";
 import { planAutoplay } from "./slither-autoplay.js";
+import { initGlass, worldFrame } from "./glass.js";
 
 const MAX_JOINERS = 12;
 // A guest that cannot reach the host retries for this long, after 1.5s, 3s,
@@ -500,7 +501,7 @@ export function initSlither({ showStart }) {
     requestAnimationFrame(frame);
     const dt = Math.min(250, now - last);
     last = now;
-    if (!active && !replay) return;
+    if (!active && !replay) return worldFrame(now, false);
     fit();
     keySteer(dt);
 
@@ -531,6 +532,7 @@ export function initSlither({ showStart }) {
     }
     if (replay) updateReplay(dt);
     draw(now);
+    worldFrame(now, Boolean(replay ? replay.player.world : world));
     if (now - hudAt > 200) {
       hudAt = now;
       renderHud();
@@ -1605,6 +1607,7 @@ export function initSlither({ showStart }) {
 
   buildSkinModal();
   hydrateIcons();
+  initGlass(canvas);
   requestAnimationFrame(frame);
   // Slither picked last time: have the names ready before Play is pressed.
   if (store.get("uwusnek.edition") === "slither") (window.requestIdleCallback ?? setTimeout)(() => loadNames());
